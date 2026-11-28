@@ -2,6 +2,8 @@ import { recordPurchaseSchema } from '@/validators/buyerPurchaseSchema';
 import { upsertPurchase } from '@/lib/mongo/buyerPurchases';
 import { getSessionFromRequest } from '@/lib/ornaverse/session';
 import { ACTIVE_ENV } from '@/lib/ornaverse/environment';
+import { refreshDocument } from '@/lib/ornaverse/buyerSync';
+import { after } from 'next/server';
 
 // Called from two places: the live checkout hook (useCreateInvoice.js/
 // useCreateOrder.js, cookie session) right after a real sale, and the
@@ -11,7 +13,8 @@ import { ACTIVE_ENV } from '@/lib/ornaverse/environment';
 // keyed by documentType+transactionId, so a backfilled and a freshly
 // captured purchase are indistinguishable and safe to re-send.
 export async function POST(request) {
-  if (!(await getSessionFromRequest(request))) {
+  const session = await getSessionFromRequest(request);
+  if (!session) {
     return Response.json({ error: 'Not authenticated' }, { status: 401 });
   }
 
@@ -35,6 +38,9 @@ export async function POST(request) {
     // lib/ornaverse/environment.js) — stamped here, never accepted from the
     // client, so a UAT session can never claim to be a LIVE purchase.
     await upsertPurchase({ ...parsed.data, environment: ACTIVE_ENV });
+    // The checkout record is built before OrnaVerse assigns the document number/status; re-read it once.
+    after(() => refreshDocument({ kind: parsed.data.documentType, transactionId: parsed.data.transactionId, session })
+      .catch((err) => console.error('[api/buyers/record-purchase] refresh', err?.message ?? err)));
     return Response.json({ ok: true });
   } catch (err) {
     console.error('[api/buyers/record-purchase] POST', err);

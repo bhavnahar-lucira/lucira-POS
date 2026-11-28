@@ -112,6 +112,7 @@ export async function getFrejunCalls({
       'Content-Type': 'application/json',
     },
     cache: 'no-store',
+    signal: AbortSignal.timeout(20_000),
   });
 
   if (!res.ok) {
@@ -164,6 +165,7 @@ export async function getFrejunAnalytics({
       'Content-Type': 'application/json',
     },
     cache: 'no-store',
+    signal: AbortSignal.timeout(20_000),
   });
 
   if (!res.ok) {

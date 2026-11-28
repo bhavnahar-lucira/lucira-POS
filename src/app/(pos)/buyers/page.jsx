@@ -62,21 +62,20 @@ export default function BuyersPage() {
     ? (storeFilter === 'all' ? undefined : Number(storeFilter))
     : activeStoreId;
   const { purchases, isLoading, isError, refetch } = useBuyerPurchases({ companyId });
-  const { sync, isSyncing } = useSyncStorePurchases();
+  const { sync, isSyncing } = useSyncStorePurchases({ onDone: refetch });
   const syncedStoresRef = useRef(new Set());
   useEffect(() => {
     if (companyId == null || syncedStoresRef.current.has(companyId)) return;
     syncedStoresRef.current.add(companyId);
-    sync({ companyId }).then(() => refetch()).catch((err) => console.warn('[buyers/sync-store]', err));
+    sync({ companyId }).catch((err) => console.warn('[buyers/sync-store]', err));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companyId]);
 
   const handleSync = () => {
-    if (companyId == null) return;
+    if (companyId == null || isSyncing) return;
     setCoinsRefreshKey((k) => k + 1);
     queryClient.invalidateQueries({ queryKey: ['buyers'] });
     queryClient.invalidateQueries({ queryKey: ['nector'] });
-    sync({ companyId, force: true }).then(() => refetch()).catch((err) => console.warn('[buyers/sync-store]', err));
   };
 
   const allGroupedBuyers = useMemo(() => {
@@ -282,6 +281,11 @@ export default function BuyersPage() {
             Syncing this store&rsquo;s purchases…
           </p>
         )}
+        {/* {!isSyncing && lastCompleteAt && (
+          <p className="text-xs text-muted-foreground">
+            Synced from OrnaVerse daily · last full sync {new Date(lastCompleteAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+          </p>
+        )} */}
         {isSuperAdmin && companyId == null && (
           <p className="text-xs text-muted-foreground">
             Select a store to sync its purchases.

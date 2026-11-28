@@ -150,6 +150,7 @@ export async function enrichCallsWithCustomerNames(calls = []) {
                 headers: {
                   Authorization: `Zoho-oauthtoken ${token}`,
                 },
+                signal: AbortSignal.timeout(10_000),
               });
 
               if (res.status === 200) {

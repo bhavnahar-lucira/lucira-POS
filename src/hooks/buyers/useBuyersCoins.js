@@ -6,6 +6,7 @@ import {
 
 const WORKERS = 3;
 const FLUSH_MS = 400;
+const MAX_FAILURES_IN_A_ROW = 5;
 
 /**
  * Live Lucira points for a list of buyers at a store, for sorting by coins. Balances are shared with the
@@ -52,8 +53,9 @@ export function useBuyersCoins({ buyers = [], companyId, enabled = true, refresh
     flushTimer = setTimeout(flush, 0);
 
     let next = 0;
+    let failuresInARow = 0;
     const worker = async () => {
-      while (!cancelled && next < eligible.length) {
+      while (!cancelled && next < eligible.length && failuresInARow < MAX_FAILURES_IN_A_ROW) {
         const buyer = eligible[next++];
         const partyId = Number(buyer._id);
         try {
@@ -61,12 +63,16 @@ export function useBuyersCoins({ buyers = [], companyId, enabled = true, refresh
             pointsBalanceQuery({ companyId, partyId, mobile: buyer.customerMobile, itemGroup }),
           );
           map.set(partyId, pointsFromPreview(res));
+          failuresInARow = 0;
         } catch {
           map.delete(partyId);
+          failuresInARow++;
         }
         loaded++;
         scheduleFlush();
       }
+      // The server or OrnaVerse is down: stop instead of failing every remaining buyer; the rest show "—".
+      if (failuresInARow >= MAX_FAILURES_IN_A_ROW) loaded = eligible.length;
     };
     Promise.all(Array.from({ length: WORKERS }, worker)).then(() => {
       if (flushTimer) clearTimeout(flushTimer);

@@ -538,102 +538,7 @@ export async function getProducts(params, signal) {
  * @returns {Promise<object[]>} ProductCatalogRow[], UNFILTERED by store —
  *   callers apply belongsToStore(entity, storeId) themselves
  */
-// showOutOfStock (2026-09-23) — CONFIRMED LIVE: hardcoding false here made
-// the "Show Out of Stock" toggle silently do nothing for text search (only
-// category-CHIP browsing, via getProducts above, actually threads the
-// toggle through) — an item with zero stock everywhere can never surface no
-// matter what the operator does, since this pool never contains it in the
-// first place. Kept `false` as the default (unaffected callers: AppShell's
-// background warmup, useSimilarProducts) — only catalog/page.jsx's search
-// passes `true`, and only once the operator has actually turned the toggle
-// on, so the fast ~2,699-item path stays the default in every other case.
-// ponytail: SAFETY_MAX_PAGES_OOS bounds this to the first ~48,000 tenant
-// records (not the full ~106,130) — a real result can still be missed if
-// it sits past that in the raw ordering; raise the ceiling if that's ever
-// reported, trading more worst-case latency for completeness.
-async function fetchEntireStoreCatalog(seedCompanyId, onProgress, showOutOfStock = false) {
-  const PAGE_SIZE = 24; // the server's real hard cap, confirmed by direct testing
-  const CONCURRENCY = 3;
-  const SAFETY_MAX_PAGES = showOutOfStock ? 2000 : 500; // ~48,000 items (OOS) vs ~12,000 (default) — generous ceiling against a runaway loop
-
-  const all = [];
-  // Tracks item_ids already collected. A short/empty page is the expected
-  // "end of data" signal, but confirmed 2026-08-09: this loop was hitting
-  // SAFETY_MAX_PAGES on a store whose real catalog is nowhere near 12,000
-  // items. Root cause — once ANY page in a batch came back short, `done`
-  // was set but the loop kept pushing every OTHER page in that same batch
-  // regardless of content (no `break`), and those pages sit at Skip values
-  // past the true end of data. If the server clamps/wraps an out-of-range
-  // Skip instead of returning empty (common for naive pagination, and
-  // ProductCatalog/List is already documented above as having several other
-  // quirks), those pages come back as full, non-empty — but DUPLICATE —
-  // pages, so `entities.length < PAGE_SIZE` never trips again and the loop
-  // has no way to know it's done short of the hard cap. Tracking seen ids
-  // and stopping when a whole round contributes nothing new is a
-  // duplicate-proof signal that doesn't depend on the server ever
-  // returning a short page at all.
-  const seenIds = new Set();
-  let skip = 0;
-  let done = false;
-  let pagesFetched = 0;
-
-  while (!done && pagesFetched < SAFETY_MAX_PAGES) {
-    const batchSkips = Array.from({ length: CONCURRENCY }, (_, i) => skip + i * PAGE_SIZE);
-    const pages = await Promise.all(
-      batchSkips.map((s) =>
-        axiosInstance
-          .post(API.CATALOG.GET_PRODUCTS, {
-            current_company_id: seedCompanyId,
-            Take: PAGE_SIZE,
-            Skip: s,
-            // FIXED 2026-09-09 — was unconditionally `true`, then hardcoded
-            // `false` (see this function's header for the confirmed-live
-            // measurement: `false` cuts the real, tenant-wide TotalCount
-            // from 106,130 to 2,699, ~40x, the actual fix for the reported
-            // 5-10 minute search-indexing delay). Now the real toggle value
-            // for the one caller that opts in (see this function's own
-            // 2026-09-23 header note) — every other caller still gets the
-            // fast `false` default, unchanged.
-            show_out_of_stock: showOutOfStock,
-          })
-          .then((res) => res.data?.Entities ?? [])
-      )
-    );
-
-    let newInRound = 0;
-    for (const entities of pages) {
-      pagesFetched++;
-
-      const fresh = entities.filter((e) => e.item_id == null || !seenIds.has(e.item_id));
-      for (const e of fresh) { if (e.item_id != null) seenIds.add(e.item_id); }
-      all.push(...fresh);
-      newInRound += fresh.length;
-
-      if (entities.length < PAGE_SIZE) { done = true; break; } // partial/empty page = end of data — stop processing this round's later (out-of-range) pages
-    }
-
-    // A full round that added zero NEW ids means every page in it was
-    // duplicate/wrapped data past the real end — treat that as done too,
-    // even though no page was individually short.
-    if (!done && newInRound === 0) done = true;
-
-    onProgress?.(all.length);
-    skip += CONCURRENCY * PAGE_SIZE;
-  }
-
-  if (pagesFetched >= SAFETY_MAX_PAGES) {
-    console.error(
-      `[catalogService] fetchEntireStoreCatalog: hit the safety cap of ${SAFETY_MAX_PAGES} pages ` +
-      `(seed company ${seedCompanyId}) — the real tenant-wide catalog may be larger than what was fetched.`
-    );
-  }
-
-  // UNFILTERED (2026-09-09) — see this function's own SHARED FETCH note.
-  // Callers apply belongsToStore(entity, storeId) themselves, per-consumer,
-  // so this same cached sweep can serve every store's search without
-  // re-fetching.
-  return all;
-}
+// The sweep described above now runs once on the server and is shared by every viewer: lib/catalog/tenantCatalog.js.
 
 /**
  * CONFIRMED LIVE 2026-09-09 (see fetchEntireStoreCatalog's header) —
@@ -681,9 +586,29 @@ export function belongsToStore(entity, storeId) {
  *   header; default false keeps every existing caller on the fast path.
  * @returns {Promise<object[]>} ProductCatalogRow[], unfiltered by store
  */
+const CATALOG_BUILD_CHECK_MS = 4000;
+const CATALOG_BUILD_MAX_CHECKS = 90;
+
 export async function getAllProducts(seedCompanyId, onProgress, showOutOfStock = false) {
-  // Unpriced — see the PRICING note above.
-  return fetchEntireStoreCatalog(seedCompanyId, onProgress, showOutOfStock);
+  // Unpriced — see the PRICING note above. Swept once on the server and shared by every viewer; while the
+  // server builds its first copy it answers 202 and this checks back every few seconds.
+  const url = `/api/catalog/all?seed=${seedCompanyId}&oos=${showOutOfStock ? 1 : 0}`;
+  for (let attempt = 0; attempt < CATALOG_BUILD_MAX_CHECKS; attempt++) {
+    const res = await fetch(url);
+    if (res.status === 202) {
+      await new Promise((resolve) => { setTimeout(resolve, CATALOG_BUILD_CHECK_MS); });
+      continue;
+    }
+    if (!res.ok) {
+      const err = new Error('The catalog could not be loaded. Please try again.');
+      err.code = res.status;
+      throw err;
+    }
+    const rows = (await res.json())?.Entities ?? [];
+    onProgress?.(rows.length);
+    return rows;
+  }
+  throw new Error('The catalog is taking longer than usual to load. Please try again in a minute.');
 }
 
 /**

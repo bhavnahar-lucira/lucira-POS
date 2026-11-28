@@ -1,12 +1,13 @@
-// Server side of the Non-Buyers tab: walk-in visits come live from OrnaVerse (only as far back as the
-// chosen period), purchases from our own POS DB copy (buyerPurchases_POS), so the browser only ever
-// receives one page of results at a time, however long the store's history gets.
+// Server side of the Non-Buyers tab: walk-in visits and purchases both come from our own POS DB copies
+// (crmVisits_POS, kept fresh by visitSync.js, and buyerPurchases_POS), so OrnaVerse is only read by those
+// background syncs and the browser only ever receives one page of results at a time.
 import { after } from 'next/server';
 
 import { postUpstream, getUserStoresCached } from '@/lib/reports/serverAccess';
-import { listStoreSales, claimStoreSync, releaseStoreSync } from '@/lib/mongo/buyerPurchases';
-import { rememberLeadMobiles, unmaskVisitMobiles } from '@/lib/mongo/leadMobiles';
-import { syncStorePurchases } from '@/lib/ornaverse/buyerSync';
+import { listStoreSales } from '@/lib/mongo/buyerPurchases';
+import { unmaskVisitMobiles } from '@/lib/mongo/leadMobiles';
+import { runStoreSyncIfDue } from '@/lib/buyers/storeSync';
+import { loadStoreVisits } from './visitSync';
 import { normalizeCrmVisit } from '@/lib/normalizers/customer';
 import { deriveNonBuyers } from './deriveNonBuyers';
 import { RECENCY_OPTIONS, VISIT_FREQUENCY_OPTIONS, matchesBand, daysSince } from '@/lib/buyers/buyerFilters';
@@ -16,7 +17,7 @@ import { mapWithConcurrency } from '@/lib/mapWithConcurrency';
 const VISIT_PAGE_SIZE = 200;
 const MAX_VISIT_PAGES = 100;
 const RESULT_TTL_MS = 2 * 60 * 1000;
-export const SYNC_INTERVAL_MS = 15 * 60 * 1000;
+const SYNC_CHECK_MS = 15 * 60 * 1000;
 
 // shortcut: in-memory per server instance, so another instance may recompute once; move to a shared
 // store if Non-Buyers ever runs on many instances under heavy use.
@@ -64,21 +65,19 @@ function toMatchingDocument(sale) {
   };
 }
 
-/** Refreshes our POS DB copy of the store's sales from OrnaVerse in the background, at most every 15 minutes. */
+/** Starts the store's once-a-day POS DB sales sync in the background (checked at most every 15 minutes here). */
 export function syncStoreInBackground(session, companyId) {
   const key = `${session.env}|${companyId}`;
-  if (Date.now() - (lastSyncAt.get(key) ?? 0) < SYNC_INTERVAL_MS) return;
+  if (Date.now() - (lastSyncAt.get(key) ?? 0) < SYNC_CHECK_MS) return;
   lastSyncAt.set(key, Date.now());
   after(async () => {
     try {
-      if (!(await claimStoreSync(session.env, companyId, SYNC_INTERVAL_MS))) return;
-      await syncStorePurchases({ companyId, session });
+      if (!(await runStoreSyncIfDue(session, companyId))) return;
       for (const resultKey of results.keys()) {
         if (resultKey.startsWith(`${key}|`)) results.delete(resultKey);
       }
     } catch (err) {
       lastSyncAt.delete(key);
-      await releaseStoreSync(session.env, companyId).catch(() => {});
       console.error('[nonBuyers] store sync failed', companyId, err?.message);
     }
   });
@@ -92,12 +91,16 @@ export async function getNonBuyers({ session, companyId, fromDate = '', toDate =
   const cached = results.get(key);
   if (!refresh && cached && Date.now() - cached.at < RESULT_TTL_MS) return cached.rows;
 
+  const clearStoreResults = () => {
+    for (const resultKey of results.keys()) {
+      if (resultKey.startsWith(`${session.env}|${companyId}|`)) results.delete(resultKey);
+    }
+  };
   const [visits, sales] = await Promise.all([
-    fetchVisits(session, companyId, fromDate),
+    loadStoreVisits(session, companyId, fromDate, { onChanged: clearStoreResults }),
     listStoreSales(companyId),
   ]);
   const normalized = visits.map(normalizeCrmVisit).filter(Boolean);
-  await rememberLeadMobiles(session.env, normalized).catch((err) => console.error('[nonBuyers] remember mobiles', err?.message));
   const unmasked = await unmaskVisitMobiles(session.env, normalized).catch((err) => {
     console.error('[nonBuyers] unmask mobiles', err?.message);
     return normalized;

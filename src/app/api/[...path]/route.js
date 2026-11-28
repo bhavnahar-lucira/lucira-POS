@@ -9,6 +9,10 @@ import { touchSession, endSession } from '@/lib/mongo/posSessions';
 import { getAuthorizedCompanyIds } from '@/lib/ornaverse/authorizedStores';
 import APP_CONFIG from '@/constants/appConfig';
 import { after } from 'next/server';
+import { forgetPartyPoints } from '@/lib/loyalty/pointsCache';
+import { markVisitsDirty } from '@/lib/nonBuyers/visitSync';
+import { withUpstreamSlot, laneFor, UpstreamBusyError } from '@/lib/ornaverse/upstreamGate';
+import { refreshDocument } from '@/lib/ornaverse/buyerSync';
 
 // Session tracking — after the response, failures swallowed, never in the
 // request's own path (same contract as api/auth/session/route.js).
@@ -32,6 +36,47 @@ const BLOCKED_REPORT_PATHS = new Set([
 // The store the operator is logged into, kept in the signed session so report
 // routes can pin non-super-admins to it without trusting the client.
 const SWITCH_COMPANY_PATH = 'account/switchcompany';
+
+// A saved POS document can change a customer's Lucira points, so their shared cached balance is dropped.
+// Post/Cancel calls carry only the document id, so the customer from the same session's last save is used.
+const SAVE_PATH = /^services\/pos\/[^/]+\/(create|update|post|cancel)$/i;
+const WALKIN_REGISTER_PATH = 'services/pos/walkin/register';
+const lastSavedParty = (globalThis.__posLastSavedParty ??= new Map());
+
+function forgetPointsAfterSave(session, resolvedPath, body) {
+  if (!SAVE_PATH.test(resolvedPath)) return;
+  const sessionKey = session.sid ?? session.cookie;
+  let partyId = null;
+  try {
+    const json = JSON.parse(Buffer.from(body).toString('utf-8'));
+    partyId = json?.Entity?.party_id ?? json?.party_id ?? null;
+  } catch {
+    partyId = null;
+  }
+  if (partyId != null) {
+    if (lastSavedParty.size > 5000) lastSavedParty.clear();
+    lastSavedParty.set(sessionKey, partyId);
+  }
+  const target = partyId ?? lastSavedParty.get(sessionKey);
+  if (target != null) forgetPartyPoints(session.env, target);
+}
+
+// Posting or cancelling a sales document changes its status; the Buyers/Non-Buyers copy is refreshed at once.
+const BUYER_DOCUMENT_SAVE = /^services\/pos\/(invoice|order|return|exchange|buyback)\/(post|cancel)$/i;
+
+function refreshBuyerDocumentAfterSave(session, resolvedPath, body) {
+  const match = BUYER_DOCUMENT_SAVE.exec(resolvedPath);
+  if (!match) return;
+  let transactionId = null;
+  try {
+    transactionId = JSON.parse(Buffer.from(body).toString('utf-8'))?.EntityId ?? null;
+  } catch {
+    return;
+  }
+  if (transactionId == null) return;
+  after(() => refreshDocument({ kind: match[1].toLowerCase(), transactionId, session })
+    .catch((err) => console.error('[api proxy] refresh buyer document', err?.message ?? err)));
+}
 
 async function resolveSwitchedCompanyId(session, body) {
   try {
@@ -103,6 +148,14 @@ async function fetchWithConnectRetry(url, options, timeoutMs) {
     if (err.cause?.code !== 'UND_ERR_CONNECT_TIMEOUT') throw err;
     await new Promise((resolve) => setTimeout(resolve, CONNECT_RETRY_DELAY_MS));
     return fetch(url, { ...options, signal: AbortSignal.timeout(timeoutMs) });
+  }
+}
+
+function refererPath(request) {
+  try {
+    return new URL(request.headers.get('referer') ?? '').pathname;
+  } catch {
+    return '';
   }
 }
 
@@ -201,7 +254,7 @@ async function proxy(request, { params }) {
   // actually buffered.
   if (body && body.byteLength > maxBytes) return tooLarge(maxBytes);
 
-  const cacheKey = isCacheableReadPath(resolvedPath)
+  const cacheKey = isCacheableReadPath(resolvedPath, refererPath(request))
     ? `${resolvedPath}::${body ? Buffer.from(body).toString('utf-8') : ''}`
     : null;
   if (cacheKey) {
@@ -216,13 +269,19 @@ async function proxy(request, { params }) {
 
   let upstreamRes;
   try {
-    upstreamRes = await fetchWithConnectRetry(targetUrl, {
+    upstreamRes = await withUpstreamSlot(laneFor(resolvedPath, refererPath(request)), () => fetchWithConnectRetry(targetUrl, {
       method: request.method,
       headers,
       body,
       cache: 'no-store',
-    }, isUploadPath ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
+    }, isUploadPath ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS));
   } catch (err) {
+    if (err instanceof UpstreamBusyError) {
+      return new Response(
+        JSON.stringify({ error: 'server_busy', error_description: 'The POS is busy right now. Please try again in a few seconds.' }),
+        { status: 503, headers: { 'Content-Type': 'application/json', 'Retry-After': '5' } },
+      );
+    }
     const isTimeout = err.name === 'TimeoutError' || err.name === 'AbortError';
     console.error('[api proxy] upstream fetch failed', targetUrl, isTimeout ? 'timeout' : err);
     return new Response(
@@ -245,6 +304,12 @@ async function proxy(request, { params }) {
   if (touched?.sid) trackInBackground('touch', () => touchSession(touched.sid, touched.lastActivityAt));
   const renewed = session ? renewSessionFromUpstream(touched ?? session, upstreamRes) : null;
   let finalSession = renewed ?? touched;
+  if (session && upstreamRes.ok && body) forgetPointsAfterSave(session, resolvedPath, body);
+  if (session && upstreamRes.ok && body) refreshBuyerDocumentAfterSave(session, resolvedPath, body);
+  if (session?.companyId && upstreamRes.ok && resolvedPath.toLowerCase() === WALKIN_REGISTER_PATH) {
+    after(() => markVisitsDirty(session.env, session.companyId)
+      .catch((err) => console.error('[api proxy] flag visits for top-up', err?.message ?? err)));
+  }
   if (session && upstreamRes.ok && resolvedPath.toLowerCase() === SWITCH_COMPANY_PATH) {
     finalSession = { ...(finalSession ?? session), companyId: await resolveSwitchedCompanyId(session, body) };
   }

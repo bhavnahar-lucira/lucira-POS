@@ -131,28 +131,61 @@ export async function storeDocumentFingerprints(companyId, documentType) {
 
 const SYNC_STATE = 'buyerSyncState_POS';
 
-/** Claims the store's sync slot if the last sync is older than minIntervalMs — shared by every server instance. */
-export async function claimStoreSync(env, companyId, minIntervalMs) {
+/**
+ * Claims a sync slot when no run is in progress and the last claim is older than `cutoff` (or minIntervalMs
+ * ago), or when the last run went stale (the server died mid-run, so it is redone), and any retryAt has
+ * passed; with onlyIfDirty, only when markSyncDirty has
+ * flagged new data (the flag is cleared by the claim). Shared by every server instance. Returns the slot
+ * document when claimed, else null.
+ */
+export async function claimSyncSlot(id, { minIntervalMs = 0, cutoff, staleRunMs, onlyIfDirty = false }) {
   const col = (await getDb()).collection(SYNC_STATE);
-  const now = new Date();
+  const now = Date.now();
+  const claimedBefore = cutoff ?? new Date(now - minIntervalMs);
   try {
-    await col.updateOne(
+    return await col.findOneAndUpdate(
       {
-        _id: `${env}|${companyId}`,
-        $or: [{ lastSyncAt: { $exists: false } }, { lastSyncAt: { $lt: new Date(now.getTime() - minIntervalMs) } }],
+        _id: id,
+        $and: [
+          { $or: [{ runningSince: null }, { runningSince: { $lt: new Date(now - staleRunMs) } }] },
+          {
+            $or: [
+              { lastSyncAt: { $exists: false } },
+              { lastSyncAt: { $lt: claimedBefore } },
+              { runningSince: { $lt: new Date(now - staleRunMs) } },
+            ],
+          },
+          { $or: [{ retryAt: null }, { retryAt: { $lt: new Date(now) } }] },
+          ...(onlyIfDirty ? [{ dirty: true }] : []),
+        ],
       },
-      { $set: { lastSyncAt: now } },
-      { upsert: true },
+      { $set: { lastSyncAt: new Date(now), runningSince: new Date(now), retryAt: null, ...(onlyIfDirty && { dirty: false }) } },
+      { upsert: !onlyIfDirty, returnDocument: 'after' },
     );
-    return true;
   } catch (err) {
-    if (err?.code === 11000) return false;
+    if (err?.code === 11000) return null;
     throw err;
   }
 }
 
-export async function releaseStoreSync(env, companyId) {
-  await (await getDb()).collection(SYNC_STATE).updateOne({ _id: `${env}|${companyId}` }, { $unset: { lastSyncAt: 1 } });
+/** Flags that OrnaVerse has new data for this slot, so the next onlyIfDirty claim runs a top-up. */
+export async function markSyncDirty(id) {
+  await (await getDb()).collection(SYNC_STATE).updateOne({ _id: id }, { $set: { dirty: true } });
+}
+
+export async function heartbeatSyncSlot(id) {
+  await (await getDb()).collection(SYNC_STATE).updateOne({ _id: id }, { $set: { runningSince: new Date() } });
+}
+
+export async function finishSyncSlot(id, fields) {
+  await (await getDb()).collection(SYNC_STATE).updateOne(
+    { _id: id },
+    { $set: { ...fields, runningSince: null, lastFinishedAt: new Date() } },
+  );
+}
+
+export async function readSyncSlot(id) {
+  return (await getDb()).collection(SYNC_STATE).findOne({ _id: id });
 }
 
 export async function listStoreSales(companyId) {

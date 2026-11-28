@@ -1,10 +1,12 @@
 // A customer's Lucira points via OrnaVerse's LoyaltyCheckout/Preview, server-side. OrnaVerse answers "no coins"
 // and "no loyalty account" with HTTP 400; here those become a normal 0-points reply, so pages that look up many
-// customers at once (dashboard, Buyers) don't fill the browser console with failed requests. Checkout calls
-// Preview directly and is unaffected.
+// customers at once (dashboard, Buyers) don't fill the browser console with failed requests. Replies are shared
+// across viewers and rate-limited server-wide (lib/loyalty/pointsCache.js). Checkout calls Preview directly and
+// is unaffected.
 import { getSessionFromRequest } from '@/lib/ornaverse/session';
 import { UPSTREAM } from '@/lib/ornaverse/upstream';
 import API from '@/constants/apiEndpoints';
+import { getPointsCached, pointsCacheKey } from '@/lib/loyalty/pointsCache';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +21,11 @@ export async function POST(request) {
     return Response.json({ Entity: { success: false, coin_value: 0, error: 'Missing required fields.' } });
   }
 
+  const reply = await getPointsCached(pointsCacheKey(session.env, body), () => previewUpstream(session, body));
+  return Response.json(reply.payload, { status: reply.status });
+}
+
+async function previewUpstream(session, body) {
   const headers = { 'Content-Type': 'application/json', Cookie: session.cookie };
   if (session.csrf) headers['X-CSRF-TOKEN'] = session.csrf;
 
@@ -28,15 +35,15 @@ export async function POST(request) {
       method: 'POST', headers, body: JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(20_000),
     });
   } catch {
-    return Response.json({ error: 'Loyalty service unreachable' }, { status: 502 });
+    return { status: 502, payload: { error: 'Loyalty service unreachable' } };
   }
 
   const json = await res.json().catch(() => null);
-  if (res.ok) return Response.json({ Entity: json?.Entity ?? { success: false, coin_value: 0 } });
+  if (res.ok) return { status: 200, payload: { Entity: json?.Entity ?? { success: false, coin_value: 0 } } };
 
   const message = json?.Error?.Message ?? json?.error ?? null;
   if (res.status === 400 && message && NO_POINTS.test(message)) {
-    return Response.json({ Entity: { success: false, coin_value: 0, error: message } });
+    return { status: 200, payload: { Entity: { success: false, coin_value: 0, error: message } } };
   }
-  return Response.json({ error: message || `Loyalty lookup failed (${res.status})` }, { status: res.status });
+  return { status: res.status, payload: { error: message || `Loyalty lookup failed (${res.status})` } };
 }

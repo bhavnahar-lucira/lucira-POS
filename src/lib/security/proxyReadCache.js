@@ -14,12 +14,24 @@
 // Payment modes, document numbering and sales persons were removed (2026-11-05): checkout must always read them live.
 const CACHEABLE_PATHS = new Map([
   ['Services/Common/Common/CheckMetalRateForToday',   2 * 60 * 1000],
+  ['Services/Helpers/GetMetalRate',                   60 * 1000],
+]);
+
+// Display-only reads: shared only when the calling page just shows them (dashboard ticker, product rate strip),
+// never for estimate, checkout or ticket pricing.
+const DISPLAY_ONLY_PATHS = new Map([
+  ['Services/Helpers/GetMetalRate', (page) => page === '/dashboard' || page.startsWith('/products/')],
 ]);
 
 const cache = new Map(); // key -> { bytes, status, contentType, expiresAt }
 
-/** @param {string} path — the resolved upstream path (no query string) */
-export function isCacheableReadPath(path) {
+/**
+ * @param {string} path — the resolved upstream path (no query string)
+ * @param {string} [page] — the calling page's path (from Referer)
+ */
+export function isCacheableReadPath(path, page = '') {
+  const displayOnly = DISPLAY_ONLY_PATHS.get(path);
+  if (displayOnly) return displayOnly(page);
   return CACHEABLE_PATHS.has(path);
 }
 
