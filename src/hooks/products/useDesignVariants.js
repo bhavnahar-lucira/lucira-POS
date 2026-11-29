@@ -4,6 +4,7 @@ import { getDesignVariantsQueued } from '@/services/itemService';
 import { getStockByStoresBatch } from '@/services/catalogService';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 import APP_CONFIG    from '@/constants/appConfig';
+import { stockQueryOptions } from '@/lib/stockQueryOptions';
 
 function unique(arr, keyFn) {
   const seen = new Set();
@@ -64,15 +65,18 @@ export function useDesignVariants(styleId, storeId) {
     [rawVariants],
   );
   
-  const { data: stockRows = [], isLoading: stockLoading } = useQuery({
+  const { data: stockData, isLoading: stockLoading } = useQuery({
     queryKey: QUERY_KEYS.CATALOG.STOCK_BY_STORES_BATCH(itemIds),
     queryFn: async () => {
-      const stockData = await getStockByStoresBatch(itemIds);
-      return stockData?.Entities ?? [];
+      const response = await getStockByStoresBatch(itemIds);
+      return response?.Entities ?? [];
     },
     enabled:   itemIds.length > 0 && !!storeId,
     staleTime: APP_CONFIG.STALE_TIME.STOCK,
+    ...stockQueryOptions,
   });
+  const stockKnown = Array.isArray(stockData);
+  const stockRows = useMemo(() => stockData ?? [], [stockData]);
 
   const stockByItemId = useMemo(() => {
     const map = new Map();
@@ -101,9 +105,10 @@ export function useDesignVariants(styleId, storeId) {
   const variants = useMemo(
     () => rawVariants.map((v) => ({
       ...v,
-      pieces: stockByItemId.get(v.item_id) ?? 0,
+      // null = stock check failed (unknown), never shown as Made to Order.
+      pieces: stockKnown ? (stockByItemId.get(v.item_id) ?? 0) : null,
     })),
-    [rawVariants, stockByItemId],
+    [rawVariants, stockByItemId, stockKnown],
   );
 
   const isLoading = designLoading || (itemIds.length > 0 && stockLoading);

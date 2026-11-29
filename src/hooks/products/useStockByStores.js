@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 import APP_CONFIG from '@/constants/appConfig';
+import { stockQueryOptions } from '@/lib/stockQueryOptions';
 import { getStockByStores } from '@/services/inventoryService';
 
 /**
@@ -14,6 +15,7 @@ export function useStockByStores(itemId, { noCache = false } = {}) {
     enabled:   !!itemId,
     staleTime: noCache ? 0 : APP_CONFIG.STALE_TIME.STOCK,
     ...(noCache && { gcTime: 0 }),
+    ...stockQueryOptions,
     select: (response) => {
       const entities = response?.data?.Entities;
       if (!Array.isArray(entities)) return [];

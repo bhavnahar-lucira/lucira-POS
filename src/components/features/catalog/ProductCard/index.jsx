@@ -61,17 +61,18 @@ function NoImagePlaceholder() {
   );
 }
 
-function StockBadge({ inStock, storeCodes }) {
-  const [firstCode, ...restCodes] = storeCodes ?? [];
+function StockBadge({ inStock, storeCodes, otherStoreCodes }) {
+  const atOtherStore = !inStock && otherStoreCodes?.length > 0;
+  const [firstCode, ...restCodes] = (atOtherStore ? otherStoreCodes : storeCodes) ?? [];
   return (
     <Badge
       className={[
         'h-auto rounded-l-none rounded-r-full py-0.5 pl-2 pr-2.5 text-[10px] font-semibold text-white shadow-sm sm:py-1 sm:pl-2.5 sm:pr-3 sm:text-[11px]',
-        inStock ? 'bg-status-in-stock/95' : 'bg-status-error/95',
+        inStock ? 'bg-status-in-stock/95' : atOtherStore ? 'bg-status-made-order/95' : 'bg-status-error/95',
       ].join(' ')}
     >
-      {inStock ? 'In Stock' : 'Made to Order'}
-      {inStock && firstCode && (
+      {inStock ? 'In Stock' : atOtherStore ? 'Other Store' : 'Made to Order'}
+      {(inStock || atOtherStore) && firstCode && (
         <span className="ml-1.5 inline-flex items-center gap-1.5 font-bold">
           <span className="opacity-90">· {firstCode}</span>
           {restCodes.length > 0 && (
@@ -147,8 +148,12 @@ function ProductCard({
   );
   const canShowSimilarIcon = showSimilarIcon && !!item_id;
 
-  const inStock      = realStock ? realStock.hasStock : has_stock === true;
-  const badgeStoreCodes = realStock ? realStock.storeCodes : (storeCode ? [storeCode] : []);
+  const liveCodes    = realStock?.storeCodes ?? null;
+  const inStock      = liveCodes && storeCode ? liveCodes.includes(storeCode) : realStock ? realStock.hasStock : has_stock === true;
+  const otherStoreCodes = liveCodes
+    ? liveCodes.filter((code) => code !== storeCode)
+    : (product.other_store_codes ?? []);
+  const badgeStoreCodes = storeCode ? [storeCode, ...otherStoreCodes] : (liveCodes ?? []);
   const metalLabel   = getMetalLabel(metal_id);
   const weightLabel  = formatWeight(net_weight ?? weight ?? null);
   const karatLabel   = karat_code && karat_code !== 'NA' ? karat_code : null;
@@ -239,7 +244,7 @@ function ProductCard({
 
         {showStockBadge && (
           <div className="absolute left-0 top-3">
-            <StockBadge inStock={inStock} storeCodes={badgeStoreCodes} />
+            <StockBadge inStock={inStock} storeCodes={badgeStoreCodes} otherStoreCodes={otherStoreCodes} />
           </div>
         )}
 

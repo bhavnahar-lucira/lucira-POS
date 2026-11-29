@@ -7,6 +7,9 @@ import { useCatalogProducts } from '@/hooks/catalog/useCatalogProducts';
 import { useLiveCatalogPrices } from '@/hooks/catalog/useLiveCatalogPrices';
 import { useCrossStoreStockCodes } from '@/hooks/catalog/useCrossStoreStockCodes';
 import { stableSortProducts } from '@/lib/catalogSort';
+import { stockFromCatalogRow } from '@/services/catalogService';
+
+const NO_CODES = new Map();
 
 const STOCK_CHECK_WINDOW = 300;
 
@@ -44,7 +47,9 @@ export default function OtherStoreSection({ store, showOutOfStock, categoryId, s
   const pricedProducts = rawProducts.map((p) => {
     const price = p.price ?? priceById.get(p.item_id) ?? null;
     const liveStock = liveStockByItemId.get(p.item_id);
-    const has_stock = liveStock ? liveStock.storeCodes.includes(store.company_code) : p.has_stock;
+    const has_stock = liveStock
+      ? liveStock.storeCodes.includes(store.company_code)
+      : stockFromCatalogRow(p, store.company_id, NO_CODES).hasStock;
     return { ...p, price, is_pricing: price == null && !settledIds.has(p.item_id), has_stock };
   });
   

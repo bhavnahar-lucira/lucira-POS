@@ -571,6 +571,27 @@ export function belongsToStore(entity, storeId) {
 }
 
 /**
+ * Stock for one store, read from a catalog row when the live cross-store check has no answer. `has_stock`
+ * on ProductCatalog/List rows means "in stock at ANY store", so the row's own company_ids decide instead.
+ * @param {object} entity — ProductCatalogRow (or a SKU-search row, whose has_stock is already store-scoped)
+ * @param {number} storeId
+ * @param {Map<number, string>} codeByCompanyId
+ * @returns {{ hasStock: boolean, otherCodes: string[] }}
+ */
+export function stockFromCatalogRow(entity, storeId, codeByCompanyId) {
+  const ids = Array.isArray(entity.company_ids)
+    ? entity.company_ids
+    : typeof entity.available_company_ids_raw === 'string' && entity.available_company_ids_raw.trim()
+      ? entity.available_company_ids_raw.split(',').map((id) => Number(id.trim()))
+      : null;
+  if (!ids) return { hasStock: entity.has_stock === true, otherCodes: [] };
+  return {
+    hasStock: ids.includes(storeId),
+    otherCodes: ids.filter((id) => id !== storeId).map((id) => codeByCompanyId.get(id)).filter(Boolean),
+  };
+}
+
+/**
  * The tenant-wide catalog (SHARED across every store — see
  * fetchEntireStoreCatalog's header for why `current_company_id` doesn't
  * actually scope this), enriched with price out-of-band, used for

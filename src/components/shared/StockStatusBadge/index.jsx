@@ -28,6 +28,7 @@ export function deriveStockStatus(stockData) {
 const CONFIG = {
   in_stock:  { label: 'In Stock',      classes: 'bg-status-in-stock/10 text-status-in-stock ring-1 ring-status-in-stock/20' },
   out_stock: { label: 'Made to Order', classes: 'bg-status-error/10 text-status-error ring-1 ring-status-error/20' },
+  other_store: { label: 'Other Store', classes: 'bg-status-made-order/10 text-status-made-order ring-1 ring-status-made-order/20' },
   error:     { label: 'Stock Unknown', classes: 'bg-status-made-order/10 text-status-made-order ring-1 ring-status-made-order/20' },
 };
 

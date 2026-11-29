@@ -69,10 +69,17 @@ export async function withUpstreamSlot(lane, task) {
 
 const SAVE_PATH = /\/(create|update|post|cancel|delete|register|save|temporaryupload|switchcompany|login|logout)$/i;
 const CRITICAL_PAGES = ['/checkout', '/cart', '/login', '/store-selection'];
+// Stock reads decide In Stock vs Made to Order on every page; turning them away showed real stock as MTO.
+const STOCK_READ_PATHS = new Set([
+  'services/inventory/productcatalog/getstockbystores',
+  'services/inventory/productcatalog/getstockbystoresbatch',
+  'services/inventory/stockjournal/list',
+]);
 
-/** 'critical' for saves, logins and anything the checkout/cart pages ask for; 'normal' for everything else. */
+/** 'critical' for saves, logins, stock reads and anything the checkout/cart pages ask for; 'normal' for everything else. */
 export function laneFor(path, page) {
   if (SAVE_PATH.test(path) || path.toLowerCase().startsWith('account/')) return 'critical';
+  if (STOCK_READ_PATHS.has(path.toLowerCase())) return 'critical';
   if (CRITICAL_PAGES.some((p) => page === p || page.startsWith(`${p}/`))) return 'critical';
   return 'normal';
 }

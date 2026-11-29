@@ -36,6 +36,7 @@ import tracker from '@/lib/analytics/tracker';
 import EVENTS from '@/lib/analytics/events';
 import TOAST from '@/constants/toastMessages';
 import { selectAvailableStores } from '@/store/slices/storeSlice';
+import { stockFromCatalogRow } from '@/services/catalogService';
 
 const { SEARCH } = APP_CONFIG;
 const STOCK_CHECK_WINDOW = 300;
@@ -121,6 +122,10 @@ function CatalogScreen() {
     [availableStores, effectiveStoreId]
   );
   
+  const codeByCompanyId = useMemo(
+    () => new Map(availableStores.map((s) => [s.company_id, s.company_code])),
+    [availableStores]
+  );
   const effectiveStoreCode = useMemo(
     () => availableStores.find((s) => s.company_id === effectiveStoreId)?.company_code ?? null,
     [availableStores, effectiveStoreId]
@@ -268,18 +273,23 @@ function CatalogScreen() {
       // Distinguishes "still coming" from "there will never be a number".
       const isPricing = price == null && !settledIds.has(p.item_id);
       const liveStock = liveStockByItemId.get(p.item_id);
-      const has_stock = liveStock ? liveStock.storeCodes.includes(effectiveStoreCode) : p.has_stock;
+      const fallback = liveStock ? null : stockFromCatalogRow(p, effectiveStoreId, codeByCompanyId);
+      const has_stock = liveStock ? liveStock.storeCodes.includes(effectiveStoreCode) : fallback.hasStock;
+      const otherCodes = (liveStock ? liveStock.storeCodes.filter((c) => c !== effectiveStoreCode) : fallback.otherCodes).join(',');
       const cached = mergeCache.get(p.item_id);
-      const entry = (cached && cached.price === price && cached.isPricing === isPricing && cached.has_stock === has_stock)
+      const entry = (cached && cached.price === price && cached.isPricing === isPricing && cached.has_stock === has_stock && cached.otherCodes === otherCodes)
         ? cached
-        : { raw: p, price, isPricing, has_stock, merged: { ...p, price, is_pricing: isPricing, has_stock } };
+        : {
+          raw: p, price, isPricing, has_stock, otherCodes,
+          merged: { ...p, price, is_pricing: isPricing, has_stock, other_store_codes: otherCodes ? otherCodes.split(',') : [] },
+        };
 
       nextMergeCache.set(p.item_id, entry);
       return entry;
     });
     return { mergedEntries, nextMergeCache };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [displayProducts, livePriceById, settledIds, liveStockByItemId, effectiveStoreCode]);
+  }, [displayProducts, livePriceById, settledIds, liveStockByItemId, effectiveStoreCode, effectiveStoreId, codeByCompanyId]);
   const pricedDisplayProducts = useMemo(
     () => mergedEntries.map((entry) => entry.merged),
     [mergedEntries]
@@ -310,7 +320,7 @@ function CatalogScreen() {
   if (mergeCacheChanged) setMergeCache(nextMergeCache);
   const sortResetKey = `${sortBy}|${activeCategoryId ?? ''}|${showOutOfStock}|${effectiveStoreId ?? ''}|${needsFullSweep}|${searchQuery}|${JSON.stringify(facets)}`;
   const pricedSignature = useMemo(
-    () => visibleDisplayProducts.map((p) => `${p.item_id}:${p.price ?? ''}:${p.has_stock}`).join('|'),
+    () => visibleDisplayProducts.map((p) => `${p.item_id}:${p.price ?? ''}:${p.has_stock}:${p.other_store_codes?.join(',') ?? ''}`).join('|'),
     [visibleDisplayProducts]
   );
 

@@ -5,6 +5,7 @@ import { getStockByStoresBatch } from '@/services/catalogService';
 import { selectAvailableStores } from '@/store/slices/storeSlice';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 import APP_CONFIG from '@/constants/appConfig';
+import { stockQueryOptions } from '@/lib/stockQueryOptions';
 
 const DEBOUNCE_MS = 150;
 
@@ -70,6 +71,7 @@ export function useCrossStoreStockCodes(itemIds) {
       queryKey:  QUERY_KEYS.CATALOG.STOCK_BY_STORES_ITEM(itemId),
       queryFn:   () => enqueueStock(itemId),
       staleTime: APP_CONFIG.STALE_TIME.STOCK,
+      ...stockQueryOptions,
     })),
   });
 
@@ -82,7 +84,8 @@ export function useCrossStoreStockCodes(itemIds) {
     const result = new Map();
     results.forEach((r, i) => {
       const itemId = ids[i];
-      if (itemId == null || r.isLoading) return; // not answered yet — leave unset
+      // Not answered yet, or the check failed: leave unset so callers fall back instead of showing Made to Order.
+      if (itemId == null || r.isLoading || !Array.isArray(r.data)) return;
 
       const codes = new Set();
       for (const row of r.data ?? []) {

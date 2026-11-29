@@ -3,7 +3,8 @@ import {
   getSessionFromRequest, renewSessionFromUpstream, buildSessionCookieHeaders,
   buildClearSessionCookieHeaders, isSessionIdleExpired, touchSessionActivity,
 } from '@/lib/ornaverse/session';
-import { getCachedRead, setCachedRead, isCacheableReadPath } from '@/lib/security/proxyReadCache';
+import { getCachedRead, setCachedRead, isCacheableReadPath, clearCachedReads } from '@/lib/security/proxyReadCache';
+import { resetPriceEpochs } from '@/lib/catalog/priceEpoch';
 import { checkRateLimit } from '@/lib/security/rateLimit';
 import { touchSession, endSession } from '@/lib/mongo/posSessions';
 import { getAuthorizedCompanyIds } from '@/lib/ornaverse/authorizedStores';
@@ -41,6 +42,8 @@ const SWITCH_COMPANY_PATH = 'account/switchcompany';
 // Post/Cancel calls carry only the document id, so the customer from the same session's last save is used.
 const SAVE_PATH = /^services\/pos\/[^/]+\/(create|update|post|cancel)$/i;
 const WALKIN_REGISTER_PATH = 'services/pos/walkin/register';
+// A saved metal rate changes every price: shared price checks and cached rates are dropped at once.
+const METAL_RATE_SAVE = /^services\/costing\/metalrates\/(create|update)$/i;
 const lastSavedParty = (globalThis.__posLastSavedParty ??= new Map());
 
 function forgetPointsAfterSave(session, resolvedPath, body) {
@@ -306,6 +309,11 @@ async function proxy(request, { params }) {
   let finalSession = renewed ?? touched;
   if (session && upstreamRes.ok && body) forgetPointsAfterSave(session, resolvedPath, body);
   if (session && upstreamRes.ok && body) refreshBuyerDocumentAfterSave(session, resolvedPath, body);
+  if (session && upstreamRes.ok && METAL_RATE_SAVE.test(resolvedPath)) {
+    resetPriceEpochs(session.env);
+    clearCachedReads('Services/Helpers/GetMetalRate');
+    clearCachedReads('Services/Common/Common/CheckMetalRateForToday');
+  }
   if (session?.companyId && upstreamRes.ok && resolvedPath.toLowerCase() === WALKIN_REGISTER_PATH) {
     after(() => markVisitsDirty(session.env, session.companyId)
       .catch((err) => console.error('[api proxy] flag visits for top-up', err?.message ?? err)));

@@ -228,6 +228,7 @@ export default function CustomizeSheet({
   const matchedVariant = exactVariant ?? mtoFallback;
   const canConfirm     = allSelected && !!matchedVariant;
   const matchedVariantInStockHere = !matchedVariant?._isMTO && (matchedVariant?.pieces ?? 0) > 0;
+  const matchedVariantStockUnknown = !!matchedVariant && !matchedVariant._isMTO && matchedVariant.pieces == null;
 
   // ── Live price for the matched variant ────────────────────────────────────
   const needsLivePricing = isOpen && !!exactVariant;
@@ -253,6 +254,7 @@ export default function CustomizeSheet({
       return matchMetal && matchKarat;
     });
     if (!matching.length) return null; // combo doesn't exist — no dot
+    if (matching.every((v) => v.pieces == null)) return null;
     const hasStock = matching.some((v) => (v.pieces ?? 0) > 0);
     return hasStock ? 'in_stock' : 'made_to_order';
   }, [variants]);
@@ -265,6 +267,7 @@ export default function CustomizeSheet({
       return matchMetal && matchKarat && matchSize;
     });
     if (!matching.length) return null; // combo doesn't exist — no dot
+    if (matching.every((v) => v.pieces == null)) return null;
     const hasStock = matching.some((v) => (v.pieces ?? 0) > 0);
     return hasStock ? 'in_stock' : 'made_to_order';
   }, [variants, selectedMetalColorId, selectedKaratId]);
@@ -452,7 +455,7 @@ export default function CustomizeSheet({
                     ? 'bg-status-in-stock/15 text-status-in-stock'
                     : 'bg-status-made-order/15 text-status-made-order',
                 ].join(' ')}>
-                  {matchedVariantInStockHere ? 'In Stock' : 'Made to Order'}
+                  {matchedVariantInStockHere ? 'In Stock' : matchedVariantStockUnknown ? 'Stock Unknown' : 'Made to Order'}
                 </span>
               </div>
               <p className="text-xs text-muted-foreground mt-0.5">

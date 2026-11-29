@@ -12,6 +12,11 @@ import { QUERY_KEYS } from '@/constants/queryKeys';
 /**
  * @param {number} documentId — the document TYPE constant for this flow
  *   (e.g. 54 = POS Invoice, 53 = POS Order — see DocumentNumbering rows).
+ *
+ * A store that has never raised this document type has no numbering row yet: OrnaVerse creates it on the
+ * store's first save (confirmed live 2026-11-29, Somajiguda's first scheme enrollment). Posting config
+ * (ledger, tax, auto-posting, editable number) is identical at every store for every document type, so
+ * another store's row stands in until then instead of blocking the first document.
  */
 export function useOrderHeaderConfig(documentId) {
   const companyId = useSelector(selectActiveStoreId);
@@ -40,9 +45,14 @@ export function useOrderHeaderConfig(documentId) {
     ? resolveCurrentFinancialYear(finYearQuery.data, now)
     : null;
 
-  const docConfig = (docNumQuery.data && companyId)
+  const storeConfig = (docNumQuery.data && companyId)
     ? resolveDocumentConfig(docNumQuery.data, documentId, companyId, now)
     : null;
+  const otherStoreRow = (!storeConfig && docNumQuery.data)
+    ? docNumQuery.data.find((r) => r.document_id === documentId)
+    : null;
+  const docConfig = storeConfig
+    ?? (otherStoreRow ? resolveDocumentConfig(docNumQuery.data, documentId, otherStoreRow.company_id, now) : null);
   const isConfigMissing = !!(
     docNumQuery.data && companyId && !docConfig &&
     !docNumQuery.data.some((r) => r.document_id === documentId && r.company_id === companyId)

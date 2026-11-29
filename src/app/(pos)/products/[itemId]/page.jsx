@@ -139,10 +139,17 @@ function ProductDetailScreen() {
   );
   
   const isSelectedVariantMTO = !!selectedVariant &&
-    (selectedVariant._isMTO || (selectedVariant.pieces ?? 0) === 0);
+    (selectedVariant._isMTO || selectedVariant.pieces === 0);
     
   // A selected variant's stock is checked by its own item_id above; only a combination with no item at all is MTO outright.
   const stockStatus = selectedVariant?._isMTO ? 'out_stock' : baseStockStatus;
+  const otherStoreStocks = useMemo(
+    () => storeStocks.filter((s) => s.company_id !== activeStoreId && s.pieces > 0),
+    [storeStocks, activeStoreId]
+  );
+  const displayStockStatus = stockStatus === 'out_stock' && !selectedVariant?._isMTO && otherStoreStocks.length > 0
+    ? 'other_store'
+    : stockStatus;
     
   const na = (v) => (v && v !== 'NA' ? v : null);
   const activeKarat = na(activeItem?.karat_name);
@@ -273,7 +280,7 @@ function ProductDetailScreen() {
         <div className="flex flex-col xl:flex-row gap-6 md:gap-8">
 
           <div className="w-full xl:w-[45%] shrink-0">
-            <ProductImageGallery product={activeItem} shopifyImages={shopifyImages} shopifyVideos={shopifyVideos} activeColorName={activeItem?.metal_color_name ?? null} isLoading={imagesLoading} stockStatus={stockStatus} />
+            <ProductImageGallery product={activeItem} shopifyImages={shopifyImages} shopifyVideos={shopifyVideos} activeColorName={activeItem?.metal_color_name ?? null} isLoading={imagesLoading} stockStatus={displayStockStatus} />
           </div>
 
           <div className="flex flex-col gap-4 flex-1 min-w-0">
@@ -380,23 +387,26 @@ function ProductDetailScreen() {
                   {activeDetailsLine && (
                     <p className="font-medium text-foreground">{activeDetailsLine}</p>
                   )}
-                  {stockStatus && (
+                  {displayStockStatus && (
                     <span
                       className={`flex shrink-0 items-center gap-1.5 text-xs font-semibold ${
-                        stockStatus === 'error' ? 'text-status-made-order'
-                        : stockStatus === 'out_stock' ? 'text-status-error'
+                        displayStockStatus === 'error' || displayStockStatus === 'other_store' ? 'text-status-made-order'
+                        : displayStockStatus === 'out_stock' ? 'text-status-error'
                         : 'text-status-in-stock'
                       }`}
                     >
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
-                          stockStatus === 'error' ? 'bg-status-made-order'
-                          : stockStatus === 'out_stock' ? 'bg-status-error'
+                          displayStockStatus === 'error' || displayStockStatus === 'other_store' ? 'bg-status-made-order'
+                          : displayStockStatus === 'out_stock' ? 'bg-status-error'
                           : 'bg-status-in-stock'
                         }`}
                         aria-hidden="true"
                       />
-                      {stockStatus === 'error' ? 'Stock Unknown' : stockStatus === 'out_stock' ? 'Made to Order' : 'In Stock'}
+                      {displayStockStatus === 'error' ? 'Stock Unknown'
+                        : displayStockStatus === 'other_store' ? 'Other Store'
+                        : displayStockStatus === 'out_stock' ? 'Made to Order'
+                        : 'In Stock'}
                     </span>
                   )}
                 </div>
@@ -434,7 +444,13 @@ function ProductDetailScreen() {
               </button>
             )}
 
-            {stockStatus === 'out_stock' && (
+            {displayStockStatus === 'other_store' && (
+              <p className="text-sm text-status-made-order">
+                Not at {activeStoreName ?? 'this store'} — available at {otherStoreStocks[0].companyname}
+                {otherStoreStocks.length > 1 && ` and ${otherStoreStocks.length - 1} more`} (see Stock Across Stores). Request a transfer, or book it here as Made to Order.
+              </p>
+            )}
+            {displayStockStatus === 'out_stock' && (
               <p className="text-sm text-primary">
                 This item is currently out of stock — can be ordered as Made to Order.
               </p>

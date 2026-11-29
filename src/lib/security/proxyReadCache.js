@@ -35,6 +35,13 @@ export function isCacheableReadPath(path, page = '') {
   return CACHEABLE_PATHS.has(path);
 }
 
+/** Drops every cached reply for one upstream path (e.g. metal rates after a rate is saved). */
+export function clearCachedReads(path) {
+  for (const key of cache.keys()) {
+    if (key.startsWith(`${path}::`)) cache.delete(key);
+  }
+}
+
 /** @param {string} key */
 export function getCachedRead(key) {
   const entry = cache.get(key);
