@@ -29,7 +29,8 @@ export function groupPurchasesByBuyer(purchases) {
         customerName:   p.customerName ?? null,
         customerMobile: p.customerMobile ?? null,
         customerEmail:  p.customerEmail ?? null,
-        stores:         new Set(),
+        jcName:         null,
+        stores:        new Set(),
         invoiceCount:   0,
         orderCount:     0,
         returnCount:    0,
@@ -67,11 +68,13 @@ export function groupPurchasesByBuyer(purchases) {
     if (isPurchase && !isCancelled && dateMs >= entry.lastPurchaseDateMs) {
       entry.lastPurchaseDateMs = dateMs;
       entry.lastPurchaseDate = p.documentDate;
+      if (p.salesPersonName) entry.jcName = p.salesPersonName;
     }
     // Newest record wins for the display name — a customer's name can be corrected over time.
     if (dateMs >= entry.latestRecordMs) {
       entry.latestRecordMs = dateMs;
       entry.customerName   = p.customerName ?? entry.customerName;
+      if (isPurchase && p.salesPersonName) entry.latestJcName = p.salesPersonName;
     }
     // Mobile comes from the newest record that has one: OrnaVerse returns, exchanges and buybacks carry none.
     if (p.customerMobile && dateMs >= entry.latestMobileMs) {
@@ -86,8 +89,9 @@ export function groupPurchasesByBuyer(purchases) {
   }
 
   return [...byCustomer.values()]
-    .map(({ stores, lastPurchaseDateMs, latestRecordMs, latestMobileMs, latestEmailMs, ...rest }) => ({
+    .map(({ stores, lastPurchaseDateMs, latestRecordMs, latestMobileMs, latestEmailMs, latestJcName, ...rest }) => ({
       ...rest,
+      jcName: rest.jcName ?? latestJcName ?? null,
       stores: [...stores],
       hasOutcomes: rest.returnCount + rest.exchangeCount + rest.buybackCount + rest.cancelledCount > 0,
     }))

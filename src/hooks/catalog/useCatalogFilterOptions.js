@@ -63,7 +63,10 @@ export function useKaratOptions() {
     staleTime: APP_CONFIG.STALE_TIME.STATIC,
     select:    (res) => (res?.data?.Entities ?? [])
       .filter((a) => a.attribute_id > 0)
-      .map((a) => ({ value: a.attribute_id, label: a.attribute_name || a.attribute_code, purity: a.std_purity ?? 0 }))
+      .map((a) => ({
+        value: a.attribute_id, label: a.attribute_name || a.attribute_code,
+        purity: a.std_purity ?? 0, spGravity: a.sp_gravity ?? 0, salesFormula: a.sales_formula ?? 0,
+      }))
       .sort((a, b) => a.label.localeCompare(b.label)),
   });
   return { options: query.data ?? [], isLoading: query.isLoading };

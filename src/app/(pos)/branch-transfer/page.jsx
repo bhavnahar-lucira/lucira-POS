@@ -1,12 +1,16 @@
 'use client';
 
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import {
   Truck, PackageCheck, Boxes, Plus, X, ChevronRight, RefreshCw, Trash2, Check, Search, ShieldCheck, ClipboardCheck,
+  PackageSearch, Inbox,
 } from 'lucide-react';
+import FindStockTab from '@/components/features/branch-transfer/FindStockTab';
+import StockRequestsTab, { useStockRequests, pendingActionCount } from '@/components/features/branch-transfer/StockRequestsTab';
+import { actOnStockRequest } from '@/services/stockRequestService';
 
 import {
   useMyCompany, useDestinations, useFreights, useCanPostAllocation, useAllocationPermissions,
@@ -29,6 +33,7 @@ import {
 import APP_CONFIG from '@/constants/appConfig';
 import { formatDatePadded } from '@/lib/dateUtils';
 import { formatAmountOrDash } from '@/lib/priceUtils';
+import { resolveImageSrc } from '@/lib/resolveImageSrc';
 
 import PillTabs from '@/components/shared/PillTabs';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
@@ -62,6 +67,8 @@ const TABS = [
   { key: 'send', label: 'Send', icon: Truck },
   { key: 'receive', label: 'Receive', icon: PackageCheck },
   { key: 'allocation', label: 'Stock Allocation', icon: Boxes },
+  { key: 'find', label: 'Find stock', icon: PackageSearch },
+  { key: 'requests', label: 'Requests', icon: Inbox },
 ];
 
 const STOCK_CATEGORIES = [
@@ -129,27 +136,54 @@ function ListShell({ isLoading, isError, isFetching, refetch, rows, emptyIcon, e
   );
 }
 
+function ProductThumb({ src, alt = '', showFallback = false }) {
+  const [failed, setFailed] = useState(false);
+  if (!src || failed) {
+    if (!showFallback) return null;
+    return (
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted text-muted-foreground" aria-hidden="true">
+        <Boxes className="h-4 w-4" />
+      </span>
+    );
+  }
+  return (
+    // eslint-disable-next-line @next/next/no-img-element -- small fixed thumbnail, not worth Next/Image's server-side optimization path here
+    <img
+      src={src}
+      alt={alt}
+      onError={() => setFailed(true)}
+      className="h-10 w-10 shrink-0 rounded-md border border-border object-cover bg-muted"
+    />
+  );
+}
+
 function LinesTable({ lines, onRemove }) {
   return (
     <div className="rounded-xl border border-border divide-y divide-border">
-      {lines.map((l, i) => (
-        <div key={`${stockKey(l)}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2.5">
-          <div className="min-w-0">
-            <p className="truncate text-sm font-medium text-foreground">{l.item_code ?? l.sku}</p>
-            <p className="truncate text-xs text-muted-foreground">
-              {l.sku || '—'} · {l.pieces ?? 0} pc · {Number(l.weight ?? 0).toFixed(3)} g{l.location_name ? ` · ${l.location_name}` : ''}
-            </p>
+      {lines.map((l, i) => {
+        const imageSrc = resolveImageSrc(l.image ?? l.image_url);
+        return (
+          <div key={`${stockKey(l)}-${i}`} className="flex items-center justify-between gap-3 px-3 py-2.5">
+            <div className="flex min-w-0 items-center gap-3">
+              <ProductThumb src={imageSrc} alt={l.item_name ?? l.item_code ?? l.sku ?? ''} />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-foreground">{l.item_name || l.item_code || l.sku}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {l.item_name && l.item_code ? `${l.item_code} · ` : ''}{l.sku || '—'} · {l.pieces ?? 0} pc · {Number(l.weight ?? 0).toFixed(3)} g{l.location_name ? ` · ${l.location_name}` : ''}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-sm font-semibold tabular-nums">{formatINR(l.net_amount)}</span>
+              {onRemove && (
+                <button type="button" aria-label={`Remove ${l.item_code ?? l.sku}`} onClick={() => onRemove(i)} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive">
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <span className="text-sm font-semibold tabular-nums">{formatINR(l.net_amount)}</span>
-            {onRemove && (
-              <button type="button" aria-label={`Remove ${l.item_code ?? l.sku}`} onClick={() => onRemove(i)} className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive">
-                <Trash2 className="w-4 h-4" />
-              </button>
-            )}
-          </div>
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -403,19 +437,23 @@ function StockPicker({ salePartyId, excludeKeys, onAdd, isAdding }) {
         <div className="flex max-h-[28rem] flex-col divide-y divide-border overflow-y-auto rounded-lg border border-border">
           {rows.map((r) => {
             const on = picked.some((x) => stockKey(x) === stockKey(r));
+            const imageSrc = resolveImageSrc(r.image ?? r.image_url);
             return (
               <button key={stockKey(r)} type="button" onClick={() => toggle(r)} aria-pressed={on}
                 className={`flex items-center justify-between gap-3 px-3 py-2 text-left ${on ? 'bg-primary/5' : 'hover:bg-muted/40'}`}>
-                <span className="min-w-0">
-                  <span className="block truncate text-sm text-foreground">{r.item_code}</span>
-                  <span className="block truncate text-xs text-muted-foreground">
-                    {r.sku || '—'} · {r.location_name} · {r.pieces} pc · {Number(r.weight ?? 0).toFixed(3)} g{r.certificate_no ? ` · ${r.certificate_no}` : ''}
-                  </span>
-                  {r.document_date && (
+                <span className="flex min-w-0 items-center gap-3">
+                  <ProductThumb src={imageSrc} alt={r.item_name ?? r.item_code ?? ''} showFallback />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-foreground">{r.item_name || r.item_code}</span>
                     <span className="block truncate text-xs text-muted-foreground">
-                      Since {formatDate(r.document_date)}{r.document_name ? ` · ${r.document_name}` : ''}
+                      {r.item_name && r.item_code ? `${r.item_code} · ` : ''}{r.sku || '—'} · {r.location_name} · {r.pieces} pc · {Number(r.weight ?? 0).toFixed(3)} g{r.certificate_no ? ` · ${r.certificate_no}` : ''}
                     </span>
-                  )}
+                    {r.document_date && (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        Since {formatDate(r.document_date)}{r.document_name ? ` · ${r.document_name}` : ''}
+                      </span>
+                    )}
+                  </span>
                 </span>
                 <span className="flex shrink-0 items-center gap-2">
                   {r.ageDays != null && (
@@ -438,20 +476,23 @@ function StockPicker({ salePartyId, excludeKeys, onAdd, isAdding }) {
   );
 }
 
-function NewBranchOutForm({ onDone }) {
+function NewBranchOutForm({ onDone, prefill = null }) {
   const queryClient = useQueryClient();
   const { companyId, company } = useMyCompany();
   const headerConfig = useOrderHeaderConfig(DOCS.BRANCH_OUT);
   const { destinations, isLoading: destLoading } = useDestinations(companyId, company?.party_id);
   const freights = useFreights();
   const { required: approvalOn, isApprover } = usePendingTransferApprovals();
-  const needsApproval = approvalOn && !isApprover;
+  // A transfer for an HO-approved stock request needs no second HO approval.
+  const needsApproval = approvalOn && !isApprover && !prefill;
 
-  const [partyId, setPartyId] = useState(null);
+  const [partyId, setPartyId] = useState(prefill?.from_party_id ?? null);
   const [locationId, setLocationId] = useState(null);
   const [freightId, setFreightId] = useState(null);
   const [awbNo, setAwbNo] = useState('');
-  const [remark, setRemark] = useState('');
+  const [remark, setRemark] = useState(prefill ? `Stock request ${prefill.request_no}: ${prefill.reason}`.slice(0, 250) : '');
+  const [prefillState, setPrefillState] = useState(prefill ? 'pending' : 'done');
+  const prefillStarted = useRef(false);
   const [lines, setLines] = useState([]);
   const [showPicker, setShowPicker] = useState(false);
   const [isAdding, setIsAdding] = useState(false);
@@ -503,6 +544,21 @@ function NewBranchOutForm({ onDone }) {
     }
   };
 
+  useEffect(() => {
+    if (prefillStarted.current || !context || !prefill) return;
+    prefillStarted.current = true;
+    const wanted = new Set(prefill.items.map((i) => i.sku));
+    listTransferStock({ salePartyId: prefill.from_party_id, baseItemId: prefill.category ?? 11 })
+      .then(async (rows) => {
+        const found = rows.filter((r) => wanted.has(r.sku));
+        const missing = [...wanted].filter((sku) => !found.some((r) => r.sku === sku));
+        if (missing.length) toast.error(`No longer in your stock: ${missing.join(', ')}. Send the rest, or ask HO to cancel the request.`);
+        if (found.length) await addItems(found);
+      })
+      .catch((err) => toast.error(getErrorMessage(err)))
+      .finally(() => setPrefillState('done'));
+  }, [context, prefill]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const save = async (andPost) => {
     if (!partyId || !party) return toast.error('Select the destination branch.');
     if (!locationId) return toast.error('Select the location.');
@@ -525,6 +581,11 @@ function NewBranchOutForm({ onDone }) {
       } else {
         if (andPost && !headerConfig.autoPosting) await postBranchOut(res.EntityId);
         if (andPost || headerConfig.autoPosting) logTransferEvent({ doc_type: 'branch_out', transaction_id: res.EntityId, document_no: created?.document_no ?? null, action: 'posted' });
+        if (prefill && (andPost || headerConfig.autoPosting)) {
+          await actOnStockRequest(prefill.id, { action: 'link_branch_out', transaction_id: res.EntityId }).catch((err) => {
+            toast.error(`Transfer posted, but it could not be linked to ${prefill.request_no}: ${getErrorMessage(err)}`);
+          });
+        }
         toast.success(andPost ? 'Transfer posted — it is now in transit to the destination.' : 'Transfer saved as draft.');
       }
       queryClient.invalidateQueries({ queryKey: ['branch-transfer'] });
@@ -538,8 +599,14 @@ function NewBranchOutForm({ onDone }) {
 
   return (
     <div className="flex flex-col gap-4">
+      {prefill && (
+        <p className="rounded-lg bg-primary/10 px-3 py-2 text-sm text-primary">
+          Sending for stock request <span className="font-semibold">{prefill.request_no}</span> to {prefill.from_company_code} — HO has already approved it.
+          {prefillState !== 'done' && ' Loading the requested pieces…'}
+        </p>
+      )}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <FieldSelect label="Transfer to" required value={partyId} onChange={chooseParty} disabled={locked || destLoading}
+        <FieldSelect label="Transfer to" required value={partyId} onChange={chooseParty} disabled={locked || destLoading || !!prefill}
           placeholder={destLoading ? 'Loading branches…' : 'Select destination branch'}
           options={destinations.map((d) => ({ value: d.party_id, label: d.party_name }))} />
         <FieldSelect label="Location" required value={locationId} onChange={setLocationId} disabled={locked || !partyId || dest.isLoading}
@@ -576,7 +643,7 @@ function NewBranchOutForm({ onDone }) {
       </div>
 
       <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
-        <Button type="button" variant="outline" disabled={isSaving || headerConfig.isLoading} onClick={() => save(false)}>Save as Draft</Button>
+        {!prefill && <Button type="button" variant="outline" disabled={isSaving || headerConfig.isLoading} onClick={() => save(false)}>Save as Draft</Button>}
         <Button type="button" disabled={isSaving || headerConfig.isLoading} onClick={() => save(true)}>
           {isSaving ? 'Saving…' : needsApproval ? 'Save & send for HO approval' : 'Save & Post'}
         </Button>
@@ -695,8 +762,8 @@ function SendStatusChips({ row, receipt, approval }) {
   return <><Chip tone="green">Posted</Chip><Chip tone="amber">{receipt ? 'In transit' : 'Sent'}</Chip></>;
 }
 
-function SendTab() {
-  const [view, setView] = useState('list');
+function SendTab({ prefill = null, onPrefillDone }) {
+  const [view, setView] = useState(prefill ? 'new' : 'list');
   const [selectedId, setSelectedId] = useState(null);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -713,12 +780,14 @@ function SendTab() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex justify-end">
-        <Button size="sm" variant={view === 'new' ? 'outline' : 'default'} onClick={() => setView((v) => (v === 'new' ? 'list' : 'new'))}>
+        <Button size="sm" variant={view === 'new' ? 'outline' : 'default'} onClick={() => { setView((v) => (v === 'new' ? 'list' : 'new')); onPrefillDone?.(); }}>
           {view === 'new' ? <><X className="h-3.5 w-3.5" /> Cancel</> : <><Plus className="h-3.5 w-3.5" /> New transfer</>}
         </Button>
       </div>
       {view === 'new' ? (
-        <div className="rounded-xl border border-border bg-card p-4"><NewBranchOutForm onDone={() => setView('list')} /></div>
+        <div className="rounded-xl border border-border bg-card p-4">
+          <NewBranchOutForm prefill={prefill} onDone={() => { setView('list'); onPrefillDone?.(); }} />
+        </div>
       ) : (
         <>
           <ListToolbar filters={STATUS_FILTERS.send} value={filter} onChange={setFilter} search={search} onSearch={setSearch} counts={counts} />
@@ -908,16 +977,25 @@ const allocationStatus = (l) => {
 };
 const orderLineKey = (r) => `${r.document_no ?? ''}#${r.transaction_item_id ?? r.item_line_no ?? ''}`;
 
-function OrderLinePicker({ source, companyId, excludeKeys, onAdd, onClose }) {
+const orderStore = (r) => (r.document_no ?? '').split('-')[0] || '—';
+
+function OrderLinePicker({ source, excludeKeys, onAdd, onClose }) {
   const [picked, setPicked] = useState([]);
   const [isAdding, setIsAdding] = useState(false);
+  const [search, setSearch] = useState('');
+  const [storeFilter, setStoreFilter] = useState('all');
   const orders = useQuery({
-    queryKey: ['branch-transfer', 'order-lines', source, companyId],
-    queryFn: () => (source === 'sales' ? listSalesOrderLines() : listPosOrderLines(companyId)),
+    queryKey: ['branch-transfer', 'order-lines', source],
+    queryFn: () => (source === 'sales' ? listSalesOrderLines() : listPosOrderLines()),
     staleTime: 0,
     gcTime: 0,
   });
-  const rows = (orders.data ?? []).filter((r) => !excludeKeys.has(orderLineKey(r)));
+  const allRows = (orders.data ?? []).filter((r) => !excludeKeys.has(orderLineKey(r)));
+  const storeCounts = allRows.reduce((m, r) => m.set(orderStore(r), (m.get(orderStore(r)) ?? 0) + 1), new Map());
+  const q = search.trim().toLowerCase();
+  const rows = allRows
+    .filter((r) => storeFilter === 'all' || orderStore(r) === storeFilter)
+    .filter((r) => !q || [r.document_no, r.party_name, r.item_code, r.item_name, r.sku].some((v) => v && String(v).toLowerCase().includes(q)));
   const toggle = (r) => setPicked((p) => (p.some((x) => orderLineKey(x) === orderLineKey(r)) ? p.filter((x) => orderLineKey(x) !== orderLineKey(r)) : [...p, r]));
   const add = async () => {
     setIsAdding(true);
@@ -933,9 +1011,32 @@ function OrderLinePicker({ source, companyId, excludeKeys, onAdd, onClose }) {
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3">
       <p className="text-sm font-medium">{source === 'sales' ? 'Sales Orders' : 'POS Orders'}</p>
+      {allRows.length > 0 && (
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+            <Input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search order no, customer, design or SKU"
+              className="h-10 pl-9" aria-label="Search order lines" />
+          </div>
+          {storeCounts.size > 1 && (
+            <Select value={storeFilter} onValueChange={setStoreFilter}>
+              <SelectTrigger className="h-10 w-full sm:w-44" aria-label="Order store"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All stores ({allRows.length})</SelectItem>
+                {[...storeCounts.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([code, n]) => (
+                  <SelectItem key={code} value={code}>{code} ({n})</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          )}
+        </div>
+      )}
+      {!orders.isLoading && !orders.isError && allRows.length > 0 && (
+        <p className="text-xs text-muted-foreground">{rows.length} open order line{rows.length === 1 ? '' : 's'}{rows.length !== allRows.length ? ` of ${allRows.length}` : ''}</p>
+      )}
       {orders.isLoading ? <InlineLoader className="py-4" label="Loading orders…" /> : orders.isError ? (
         <ErrorState className="py-4" title="Couldn't load orders." onRetry={orders.refetch} />
-      ) : rows.length === 0 ? <p className="py-4 text-center text-sm text-muted-foreground">No open order lines.</p> : (
+      ) : rows.length === 0 ? <p className="py-4 text-center text-sm text-muted-foreground">{allRows.length ? 'No order lines match.' : 'No open order lines.'}</p> : (
         <div className="flex max-h-80 flex-col divide-y divide-border overflow-y-auto rounded-lg border border-border">
           {rows.map((r) => {
             const on = picked.some((x) => orderLineKey(x) === orderLineKey(r));
@@ -943,7 +1044,7 @@ function OrderLinePicker({ source, companyId, excludeKeys, onAdd, onClose }) {
               <button key={orderLineKey(r)} type="button" onClick={() => toggle(r)} aria-pressed={on}
                 className={`flex items-center justify-between gap-3 px-3 py-2 text-left ${on ? 'bg-primary/5' : 'hover:bg-muted/40'}`}>
                 <span className="min-w-0">
-                  <span className="block truncate text-sm">{r.item_code}</span>
+                  <span className="block truncate text-sm">{r.item_name ? `${r.item_name} · ` : ''}{r.item_code}</span>
                   <span className="block truncate text-xs text-muted-foreground">{r.document_no} · {r.party_name ?? '—'} · {formatDate(r.document_date)}</span>
                 </span>
                 {on && <Check className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />}
@@ -1104,7 +1205,7 @@ function NewAllocationForm({ onDone }) {
         <Button type="button" size="sm" variant="outline" onClick={() => setSource('sales')}><Plus className="h-3.5 w-3.5" /> Sales Order</Button>
       </div>
       {source && (
-        <OrderLinePicker key={source} source={source} companyId={companyId} excludeKeys={new Set(lines.map(orderLineKey))} onAdd={addDemand} onClose={() => setSource(null)} />
+        <OrderLinePicker key={source} source={source} excludeKeys={new Set(lines.map(orderLineKey))} onAdd={addDemand} onClose={() => setSource(null)} />
       )}
 
       {lines.length === 0 ? (
@@ -1361,12 +1462,15 @@ function BranchTransferScreen() {
 
 function BranchTransferBody({ initialTab, receiveId }) {
   const [tab, setTab] = useState(initialTab);
+  const [sendPrefill, setSendPrefill] = useState(null);
   const { companyId } = useMyCompany();
   const { required: approvalOn, isApprover, approvals } = usePendingTransferApprovals();
   const waiting = approvals.filter((a) => a.status === 'pending').length;
+  const requestsWaiting = pendingActionCount(useStockRequests().data);
+  const baseTabs = TABS.map((t) => (t.key === 'requests' && requestsWaiting ? { ...t, label: `${t.label} · ${requestsWaiting}` } : t));
   const tabs = approvalOn && isApprover
-    ? [{ key: 'approvals', label: `HO approvals${waiting ? ` · ${waiting}` : ''}`, icon: ClipboardCheck }, ...TABS]
-    : TABS;
+    ? [{ key: 'approvals', label: `HO approvals${waiting ? ` · ${waiting}` : ''}`, icon: ClipboardCheck }, ...baseTabs]
+    : baseTabs;
   if (!companyId) {
     return <div className="p-4"><EmptyState icon={Truck} title="No store selected." description="Switch to a store to manage branch transfers." /></div>;
   }
@@ -1375,9 +1479,11 @@ function BranchTransferBody({ initialTab, receiveId }) {
       <p className="text-sm text-muted-foreground">Send stock to other branches, receive incoming transfers and reserve stock against orders.</p>
       <PillTabs tabs={tabs} value={tab} onChange={setTab} getKey={(t) => t.key} getLabel={(t) => t.label} getIcon={(t) => t.icon} variant="pill" scrollable />
       {tab === 'approvals' && approvalOn && isApprover && <ApprovalsTab />}
-      {tab === 'send' && <SendTab />}
+      {tab === 'send' && <SendTab key={sendPrefill?.id ?? 'send'} prefill={sendPrefill} onPrefillDone={() => setSendPrefill(null)} />}
       {tab === 'receive' && <ReceiveTab initialId={receiveId} />}
       {tab === 'allocation' && <AllocationTab />}
+      {tab === 'find' && <FindStockTab />}
+      {tab === 'requests' && <StockRequestsTab onCreateTransfer={(r) => { setSendPrefill(r); setTab('send'); }} />}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/badge';
 import { formatAmountOrNull } from '@/lib/priceUtils';
 import { formatDatePadded } from '@/lib/dateUtils';
 import PhoneLink from '@/components/shared/PhoneLink';
+import BuyerCallStatus from '@/components/features/buyers/BuyerCallStatus';
 import { useLuciraPoints } from '@/hooks/customers/useLuciraPoints';
 import { selectActiveStoreId } from '@/store/slices/storeSlice';
 
@@ -65,7 +66,7 @@ function BuyerPoints({ companyId, partyId, mobile, customerName, points: preload
   );
 }
 
-export default function BuyerListItem({ buyer, onSelect }) {
+export default function BuyerListItem({ buyer, onSelect, callStatus, onLogCall }) {
   const {
     customerName, customerMobile, customerEmail, stores, invoiceCount, orderCount,
     returnCount, exchangeCount, buybackCount, cancelledCount,
@@ -86,7 +87,7 @@ export default function BuyerListItem({ buyer, onSelect }) {
       {customerMobile && (
         <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
           <Phone size={13} className="shrink-0 text-muted-foreground/70" aria-hidden="true" />
-          <PhoneLink phone={customerMobile} className="truncate" />
+          <PhoneLink phone={customerMobile} className="truncate" onClick={onLogCall} />
         </div>
       )}
 
@@ -180,6 +181,8 @@ export default function BuyerListItem({ buyer, onSelect }) {
           {daysSinceLastPurchase != null ? ` · ${daysSinceLastPurchase === 0 ? 'today' : `${daysSinceLastPurchase} day${daysSinceLastPurchase !== 1 ? 's' : ''} ago`}` : ''}
         </span>
       </div>
+
+      {onLogCall && <BuyerCallStatus status={callStatus} buyerJc={buyer.jcName} onLogCall={onLogCall} />}
     </ListItemCard>
   );
 }

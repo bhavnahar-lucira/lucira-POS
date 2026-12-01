@@ -91,32 +91,19 @@ export const FREJUN_STORES = [
   },
 ];
 
-/**
- * Identifies which store a Frejun call record belongs to using:
- * 1. recruiter email exact match
- * 2. recruiter email regex pattern match (bombor, bomchb, etc.)
- * 3. virtual number
- * 4. tag content
- */
+/** Only a store's own login counts; tags and virtual number are a fallback for calls with no login. */
 export function identifyStoreForCall(call) {
   if (!call) return null;
 
+  const recruiter = String(call.recruiter || '').trim().toLowerCase();
+  if (recruiter) return FREJUN_STORES.find((s) => s.email.toLowerCase() === recruiter) ?? null;
+
   for (const store of FREJUN_STORES) {
-    if (call.recruiter && call.recruiter.toLowerCase() === store.email.toLowerCase()) {
-      return store;
-    }
-    if (call.recruiter && store.match.test(call.recruiter)) {
-      return store;
-    }
     if (call.virtual_number && store.virtualNumber && call.virtual_number.includes(store.virtualNumber)) {
       return store;
     }
-    if (Array.isArray(call.tags)) {
-      for (const t of call.tags) {
-        if (t.name && store.match.test(t.name)) {
-          return store;
-        }
-      }
+    if (Array.isArray(call.tags) && call.tags.some((t) => t.name && store.match.test(t.name))) {
+      return store;
     }
   }
 

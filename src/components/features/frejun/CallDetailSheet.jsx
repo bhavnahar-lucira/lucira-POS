@@ -6,6 +6,7 @@ import PhoneLink from '@/components/shared/PhoneLink';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import CallAudioPlayer from './CallAudioPlayer';
+import CallNotePanel from './CallNotePanel';
 import { callStatusTone, formatCallDuration, isIncomingCall, resolveAgentInfo } from '@/lib/frejun/agentInfo';
 import { formatDateTime } from '@/lib/dateUtils';
 import { cn } from '@/lib/utils';
@@ -130,6 +131,10 @@ export default function CallDetailSheet({ call, isOpen, onClose }) {
               <p className="whitespace-pre-wrap text-foreground/80">{call.recruiter_notes}</p>
             </Section>
           )}
+
+          <Section title="Add note (saved in POS & FreJun)">
+            <CallNotePanel key={call.call_id} call={call} onSaved={onClose} />
+          </Section>
 
           {(call.ai_insights || call.call_transcript) && (
             <Section title="AI insights & transcript">

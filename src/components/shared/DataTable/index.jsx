@@ -86,7 +86,10 @@ function FacetFilter({ column }) {
  * `toolbar` (leading) and `actions` (trailing) put the caller's own controls in the table's toolbar row.
  * searchable={false} hides the built-in search, for callers that search server-side in their toolbar.
  */
-export default function DataTable({ columns, rows, isLoading, isError, onRetry, emptyMessage, onViewChange, onRowClick, toolbar, actions, searchable = true }) {
+export default function DataTable({
+  columns, rows, isLoading, isError, onRetry, emptyMessage, onViewChange, onRowClick, toolbar, actions, searchable = true,
+  toolbarFiltered = false, onClearToolbar,
+}) {
   const [sorting, setSorting] = useState([]);
   const [globalFilter, setGlobalFilter] = useState('');
   const [columnFilters, setColumnFilters] = useState([]);
@@ -147,11 +150,20 @@ export default function DataTable({ columns, rows, isLoading, isError, onRetry, 
     });
   }, [onViewChange, viewRows, visibleColumns]);
 
+  const anyFilter = !!globalFilter || columnFilters.length > 0 || toolbarFiltered;
+  const clearAll = () => { setGlobalFilter(''); setColumnFilters([]); onClearToolbar?.(); };
+
   // The caller's own filters (toolbar/actions) stay visible while loading or empty, so the range can still be changed.
   const withOuterToolbar = (content) => (toolbar || actions ? (
     <div className="flex flex-col gap-3">
       <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
         {toolbar}
+        {anyFilter && (
+          <Button type="button" variant="ghost" size="sm" onClick={clearAll} className="gap-1.5 self-start md:self-auto">
+            <X size={14} aria-hidden="true" />
+            Clear filters
+          </Button>
+        )}
         {actions && <div className="flex gap-2 md:ml-auto">{actions}</div>}
       </div>
       {content}
@@ -174,7 +186,7 @@ export default function DataTable({ columns, rows, isLoading, isError, onRetry, 
   if (!rows.length) return withOuterToolbar(<EmptyState title={emptyMessage ?? 'No records for this range.'} />);
 
   const facetColumns = visibleColumns.filter((c) => c.columnDef.meta.filter);
-  const isFiltered = !!globalFilter || columnFilters.length > 0;
+  const isFiltered = anyFilter;
   const { pageIndex, pageSize } = table.getState().pagination;
   const filteredCount = viewRows.length;
   const firstRow = filteredCount ? pageIndex * pageSize + 1 : 0;
@@ -211,7 +223,7 @@ export default function DataTable({ columns, rows, isLoading, isError, onRetry, 
               type="button"
               variant="ghost"
               size="sm"
-              onClick={() => { setGlobalFilter(''); setColumnFilters([]); }}
+              onClick={clearAll}
               className="gap-1.5"
             >
               <X size={14} aria-hidden="true" />

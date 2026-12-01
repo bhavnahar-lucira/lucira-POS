@@ -34,9 +34,9 @@ function ProductLines({ row, field }) {
 }
 
 /** The active store's tickets, or — with partyId — that customer's tickets from every store. */
-export default function TicketList({ partyId }) {
+export default function TicketList({ partyId, range, toolbar, onViewChange, onClearRange }) {
   const router = useRouter();
-  const { data: tickets = [], isFetching, isError, refetch } = useTickets({ partyId });
+  const { data: tickets = [], isFetching, isError, refetch } = useTickets({ partyId, range });
   const now = useNow(60 * 1000);
 
   const columns = useMemo(() => [
@@ -84,7 +84,12 @@ export default function TicketList({ partyId }) {
       isError={isError}
       onRetry={refetch}
       onRowClick={(row) => router.push(ticketHref(row.ticket_number, partyId))}
-      emptyMessage={partyId ? 'No tickets for this customer yet.' : 'No tickets raised from this store yet.'}
+      toolbar={toolbar}
+      onViewChange={onViewChange}
+      toolbarFiltered={!!(range?.from || range?.to)}
+      onClearToolbar={onClearRange}
+      emptyMessage={partyId ? 'No tickets for this customer yet.'
+        : range?.from || range?.to ? 'No tickets raised in this date range.' : 'No tickets raised from this store yet.'}
     />
   );
 }

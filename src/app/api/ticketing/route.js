@@ -8,6 +8,7 @@ import {
   getTicketsCollection, getSessionStore, insertTicketWithNumber, claimFiles, getCustomerProfileSnapshot,
   historyEntry, toPublicTicket, saveRawCopy, notifyCloud,
 } from '@/lib/ticketing/server';
+import { createdAtFilter } from '@/lib/ticketing/dateRange';
 
 const LIST_LIMIT = 1000;
 
@@ -27,6 +28,12 @@ export async function GET(request) {
     filter = { env: session.env, store_id: session.companyId };
   } else {
     return Response.json({ error: 'Switch to a store to view tickets.' }, { status: 403 });
+  }
+  try {
+    const createdAt = createdAtFilter(new URL(request.url).searchParams);
+    if (createdAt) filter.created_at = createdAt;
+  } catch (err) {
+    return Response.json({ error: err.message }, { status: 400 });
   }
 
   try {

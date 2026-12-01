@@ -20,8 +20,9 @@ export async function retrieveStockAllocation(id) {
   return (await post(EP.RETRIEVE, { EntityId: id }))?.Entity ?? null;
 }
 
-export async function listPosOrderLines(companyId) {
-  return (await post(EP.POS_ORDER_LINES, { Take: 0, pieces: 1, company_id: companyId, document_status: 1 }))?.Entities ?? [];
+/** Every store's open POS order lines, exactly as OrnaVerse's own POS Order picker asks (no company filter). */
+export async function listPosOrderLines() {
+  return (await post(EP.POS_ORDER_LINES, { Take: 0, pieces: 1, document_status: 1 }))?.Entities ?? [];
 }
 
 export async function listSalesOrderLines() {

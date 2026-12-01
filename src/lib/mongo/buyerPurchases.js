@@ -116,6 +116,13 @@ export async function listPurchases({ companyId } = {}) {
   return db.collection(COLLECTION).find(match).sort({ documentDate: -1 }).toArray();
 }
 
+export async function listStoreBuyerMobiles(companyId) {
+  const db = await getDb();
+  return db.collection(COLLECTION)
+    .find({ ...environmentMatch(), companyId, customerMobile: { $nin: [null, ''] } }, { projection: { _id: 0, customerId: 1, customerMobile: 1 } })
+    .toArray();
+}
+
 /** One store's invoices and orders, only the fields the Non-Buyers matching needs. */
 /** Map(transactionId → saved status/amounts) for one store and document type, to skip unchanged documents on sync. */
 export async function storeDocumentFingerprints(companyId, documentType) {
@@ -334,4 +341,16 @@ export async function getBuyerHistory(customerId) {
     for (const p of purchases) if (!p.storeName) p.storeName = byCompany.get(p.companyId) ?? null;
   }
   return purchases;
+}
+
+/** Customer ids at a store whose purchases carry this mobile (last 10 digits), newest purchase first. */
+export async function findStoreCustomerIdsByMobile(companyId, mobileKey) {
+  if (!mobileKey) return [];
+  const db = await getDb();
+  const rows = await db.collection(COLLECTION)
+    .find({ ...environmentMatch(), companyId, customerMobile: new RegExp(`${mobileKey}$`) }, { projection: { customerId: 1 } })
+    .sort({ documentDate: -1 })
+    .limit(50)
+    .toArray();
+  return [...new Set(rows.map((r) => r.customerId))];
 }

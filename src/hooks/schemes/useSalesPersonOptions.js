@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 import { getEmployeesByCompany } from '@/services/hrService';
 
-export function useSalesPersonOptions(companyId) {
+export function useSalesPersonOptions(companyId, { cacheMs } = {}) {
   const query = useQuery({
     queryKey: QUERY_KEYS.HR.EMPLOYEES_BY_COMPANY(companyId),
     queryFn: async () => {
@@ -13,9 +13,9 @@ export function useSalesPersonOptions(companyId) {
     // Used directly at checkout for sales_person_id — must always reflect
     // live state (see useCheckoutPricing/useActivePromotions/
     // useRetrieveCustomer for the same reasoning elsewhere in checkout).
-    staleTime: 10 * 1000,
+    staleTime: cacheMs ?? 10 * 1000,
 
-    gcTime: 0,
+    gcTime: cacheMs ?? 0,
   });
 
   return {

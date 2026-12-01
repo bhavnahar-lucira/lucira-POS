@@ -4,7 +4,8 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion, useReducedMotion } from 'motion/react';
-import { Bell, BellOff, Truck, ClipboardCheck } from 'lucide-react';
+import { useSelector } from 'react-redux';
+import { Bell, BellOff, Truck, ClipboardCheck, PhoneCall, Store } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
 import BottomSheet from '@/components/shared/BottomSheet';
@@ -14,6 +15,9 @@ import { useTicketNotifications } from '@/hooks/ticketing/useTickets';
 import { useUpcomingEvents } from '@/hooks/dashboard/useUpcomingEvents';
 // import { usePendingBranchIns, usePendingTransferApprovals } from '@/hooks/branchTransfer/useBranchTransfer';
 import { formatAmountOrDash } from '@/lib/priceUtils';
+import { useBuyerFollowUps } from '@/hooks/buyers/useBuyerCalls';
+import { selectActiveStoreId } from '@/store/slices/storeSlice';
+import { formatCallTime } from '@/lib/buyers/buyerCallDisplay';
 
 const SEEN_KEY = 'pos.ticketNotificationsSeen';
 const SHAKE = { rotate: [0, -16, 14, -10, 8, -4, 0] };
@@ -22,9 +26,10 @@ const SHAKE = { rotate: [0, -16, 14, -10, 8, -4, 0] };
 const NO_TRANSFERS = [];
 const NO_APPROVAL_FEED = { approvals: [], isApprover: false };
 
-function newsKeys(data, todayEvents, transfers, approvalNews) {
+function newsKeys(data, todayEvents, transfers, approvalNews, followUps) {
   const today = new Date().toDateString();
   return [
+    ...followUps.map((f) => `followup:${f.id}`),
     ...approvalNews.map((a) => `approval:${a.id}:${a.status}`),
     ...transfers.map((t) => `transfer:${t.transaction_id}`),
     ...todayEvents.map((e) => `${e.type}:${e.partyId}:${today}`),
@@ -112,6 +117,38 @@ function ApprovalNotices({ approvals, isApprover, onNavigate }) {
   );
 }
 
+function FollowUpNotices({ followUps, onNavigate }) {
+  if (!followUps.length) return null;
+  return (
+    <section className="mb-5">
+      <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Buyer follow-ups</h3>
+      <div className="flex flex-col gap-2">
+        {followUps.map((f) => {
+          const isVisit = !f.followUpAt;
+          const Icon = isVisit ? Store : PhoneCall;
+          return (
+            <Link
+              key={f.id}
+              href={f.customerId != null ? `/buyers/${f.customerId}` : '/frejun'}
+              onClick={onNavigate}
+              className="flex items-start gap-3 rounded-xl border border-border bg-card p-3 text-sm transition-colors hover:shadow-sm"
+            >
+              <Icon size={18} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+              <span className="min-w-0 flex-1">
+                <strong>{f.jcName ?? 'JC'}</strong>
+                {isVisit ? ': store visit by ' : ': call back '}
+                <strong>{f.customerName ?? 'customer'}</strong>
+                {' · '}{formatCallTime(isVisit ? f.visitAt : f.followUpAt)}
+                {f.notes ? <span className="mt-0.5 block text-xs text-muted-foreground line-clamp-2">{f.notes}</span> : null}
+              </span>
+            </Link>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function EventSection({ title, events, onSelect }) {
   if (!events.length) return null;
   return (
@@ -140,14 +177,16 @@ export default function NotificationBell() {
   const approvalNews = approvalFeed.isApprover
     ? approvalFeed.approvals.filter((a) => a.status === 'pending')
     : approvalFeed.approvals.filter((a) => a.status === 'approved' || a.status === 'rejected');
+  const activeStoreId = useSelector(selectActiveStoreId);
+  const followUps = useBuyerFollowUps(activeStoreId ?? null);
   const [open, setOpen] = useState(false);
   const [seen, setSeen] = useState(readSeen);
   const reduceMotion = useReducedMotion();
 
   const todayEvents = [...birthdays, ...anniversaries].filter((e) => e.isToday);
-  const keys = newsKeys(data, todayEvents, transfers, approvalNews);
+  const keys = newsKeys(data, todayEvents, transfers, approvalNews, followUps);
   const total = keys.length + (data?.cadOverdue?.length ?? 0);
-  const ticketCount = total - todayEvents.length - transfers.length - approvalNews.length;
+  const ticketCount = total - todayEvents.length - transfers.length - approvalNews.length - followUps.length;
   const hasEvents = birthdays.length + anniversaries.length > 0;
   const openCustomer = (event) => {
     setOpen(false);
@@ -200,8 +239,9 @@ export default function NotificationBell() {
         <p className="mb-4 text-sm text-muted-foreground">
           {total > 0 ? `${total} ${total === 1 ? 'item needs' : 'items need'} attention` : 'You are all caught up'}
         </p>
-        {ticketCount > 0 || hasEvents || transfers.length > 0 || approvalNews.length > 0 ? (
+        {ticketCount > 0 || hasEvents || transfers.length > 0 || approvalNews.length > 0 || followUps.length > 0 ? (
           <>
+            <FollowUpNotices followUps={followUps} onNavigate={() => setOpen(false)} />
             <ApprovalNotices approvals={approvalNews} isApprover={approvalFeed.isApprover} onNavigate={() => setOpen(false)} />
             <TransferNotices transfers={transfers} onNavigate={() => setOpen(false)} />
             {ticketCount > 0 && (

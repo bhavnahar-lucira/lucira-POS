@@ -12,7 +12,7 @@ import APP_CONFIG from '@/constants/appConfig';
 import { after } from 'next/server';
 import { forgetPartyPoints } from '@/lib/loyalty/pointsCache';
 import { markVisitsDirty } from '@/lib/nonBuyers/visitSync';
-import { withUpstreamSlot, laneFor, UpstreamBusyError } from '@/lib/ornaverse/upstreamGate';
+import { withUpstreamSlot, laneFor, UpstreamBusyError, ClientGoneError } from '@/lib/ornaverse/upstreamGate';
 import { refreshDocument } from '@/lib/ornaverse/buyerSync';
 
 // Session tracking — after the response, failures swallowed, never in the
@@ -277,8 +277,14 @@ async function proxy(request, { params }) {
       headers,
       body,
       cache: 'no-store',
-    }, isUploadPath ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS));
+    }, isUploadPath ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS), request.signal);
   } catch (err) {
+    if (err instanceof ClientGoneError) {
+      return new Response(
+        JSON.stringify({ error: 'client_gone', error_description: 'The request was cancelled before it was sent.' }),
+        { status: 499, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
     if (err instanceof UpstreamBusyError) {
       return new Response(
         JSON.stringify({ error: 'server_busy', error_description: 'The POS is busy right now. Please try again in a few seconds.' }),

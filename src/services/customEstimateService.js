@@ -49,6 +49,7 @@
 import axiosInstance from '@/lib/axios/axiosInstance';
 import API from '@/constants/apiEndpoints';
 import APP_CONFIG from '@/constants/appConfig';
+import { todayDateString } from '@/lib/dateUtils';
 
 /**
  * Catalog items eligible for Custom Estimate — gated by `allow_custom_estimation`
@@ -84,9 +85,9 @@ export async function getCustomEstimateItems() {
  */
 export async function getMetalRateForItem({
   baseItemId, typeId, subTypeId, karatId, metalId, itemGroupId,
-  salesCostingId, purchaseCostingId,
+  salesCostingId, purchaseCostingId, companyId,
 }) {
-  const today = new Date().toDateString();
+  const today = todayDateString();
   const response = await axiosInstance.post(API.HELPERS.GET_METAL_RATE, {
     base_item_id:        baseItemId,
     type_id:             typeId,
@@ -100,6 +101,8 @@ export async function getMetalRateForItem({
     sales_costing_id:    salesCostingId,
     purchase_costing_id: purchaseCostingId,
     is_purchase:         false,
+    company_id:          companyId,
+    use_karat_rate:      true,
   });
   return response.data ?? { rate: 0 };
 }

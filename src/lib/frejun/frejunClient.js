@@ -132,6 +132,31 @@ function isNothingFound(status, body) {
 }
 
 /**
+ * Updates one call log. `callId` is the short call_id string from the calls list. Omitted fields are left alone;
+ * `tagIds` and `notes` REPLACE what is on the call (verified live 2026-12-01), so callers merge first.
+ */
+export async function updateFrejunCallLog({ callId, notes, candidateId, name, tagIds }) {
+  const body = { call_id: callId };
+  if (notes != null) body.notes = notes;
+  if (name) body.name = name;
+  if (candidateId != null) body.candidate_id = String(candidateId);
+  if (tagIds) body.tag_ids = tagIds;
+
+  const res = await fetch(`${getBaseUrl()}/integrations/update-call-log/`, {
+    method: 'PATCH',
+    headers: { Authorization: `Api-Key ${getApiKey()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    cache: 'no-store',
+    signal: AbortSignal.timeout(20_000),
+  });
+  const json = await res.json().catch(() => null);
+  if (!res.ok || json?.success === false) {
+    throw new Error(`FreJun update failed (${res.status}): ${json?.message || res.statusText}`);
+  }
+  return json?.data ?? null;
+}
+
+/**
  * Fetch staff call analytics from Frejun
  */
 export async function getFrejunAnalytics({

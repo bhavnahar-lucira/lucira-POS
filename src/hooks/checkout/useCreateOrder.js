@@ -187,6 +187,7 @@ export function useCreateOrder() {
         createResponse = await createOrder(entity);
       } catch (err) {
         err.stage = 'create';
+        err.attempt = { partyId: entity.party_id, netAmount: entity.net_amount };
         throw err;
       }
       const transactionId = createResponse?.EntityId;

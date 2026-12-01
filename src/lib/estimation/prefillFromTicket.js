@@ -48,7 +48,7 @@ export async function prefillFromTicket(final, lookups) {
   if (!priced) throw new Error('Could not price the custom estimate item.');
   let baseRow = priced;
   const taxTemplate = priced.item_taxes ?? [];
-  const metalOnPure = isMetalOnPureWeight(priced);
+  let metalOnPure = isMetalOnPureWeight(priced);
   const metalComponent = () => baseRow.item_components[0];
   const patchMetal = (patch) => {
     baseRow = { ...baseRow, item_components: [{ ...metalComponent(), ...patch }, ...baseRow.item_components.slice(1)] };
@@ -62,8 +62,14 @@ export async function prefillFromTicket(final, lookups) {
     const { rate } = await getMetalRateForItem({
       baseItemId: m.base_item_id, typeId: m.type_id, subTypeId: m.sub_type_id, karatId: karatOpt.value,
       metalId: m.metal_id, itemGroupId: m.item_group_id, salesCostingId: m.sales_costing_id, purchaseCostingId: m.purchase_costing_id,
+      companyId: storeId,
     });
-    patchMetal({ karat_id: karatOpt.value, karat_name: karatOpt.label, purity: karatOpt.purity, rate: rate || 0 });
+    if (rate > 0) {
+      patchMetal({ karat_id: karatOpt.value, karat_name: karatOpt.label, purity: karatOpt.purity, rate });
+      metalOnPure = false;
+    } else {
+      warnings.push(`OrnaVerse has no ${karatOpt.label} rate for today — the item's default karat is used.`);
+    }
   }
 
   const { match: colorOpt, exact: colorExact } = matchLabel(metalColorOptions, metal.color);

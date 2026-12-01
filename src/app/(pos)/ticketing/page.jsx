@@ -1,17 +1,25 @@
 'use client';
 
+import { useCallback, useState } from 'react';
 import Link from 'next/link';
 import { useSelector } from 'react-redux';
 import { Plus } from 'lucide-react';
 
 import TicketList from '@/components/features/ticketing/TicketList';
+import TicketSummary from '@/components/features/ticketing/TicketSummary';
+import TicketDateRange from '@/components/features/ticketing/TicketDateRange';
 import { Button } from '@/components/ui/button';
+import { useTickets } from '@/hooks/ticketing/useTickets';
 import { selectActiveStoreId } from '@/store/slices/storeSlice';
 import { selectIsSuperAdmin } from '@/store/slices/authSlice';
 
 export default function TicketingPage() {
   const storeId = useSelector(selectActiveStoreId);
   const isSuperAdmin = useSelector(selectIsSuperAdmin);
+  const [range, setRange] = useState({ from: '', to: '' });
+  const [viewRows, setViewRows] = useState([]);
+  const onViewChange = useCallback(({ rows }) => setViewRows(rows), []);
+  const { isFetching, isError } = useTickets({ range });
 
   return (
     <div className="p-4 pb-8 flex flex-col gap-4 md:p-6">
@@ -29,7 +37,15 @@ export default function TicketingPage() {
       </div>
 
       {storeId ? (
-        <TicketList />
+        <>
+          <TicketSummary rows={viewRows} range={range} ready={!isFetching && !isError} />
+          <TicketList
+            range={range}
+            toolbar={<TicketDateRange value={range} onChange={setRange} />}
+            onViewChange={onViewChange}
+            onClearRange={() => setRange({ from: '', to: '' })}
+          />
+        </>
       ) : (
         <div className="rounded-xl border border-border p-6 text-center">
           <p className="text-sm text-muted-foreground">No store selected. Please switch to a store to view tickets.</p>

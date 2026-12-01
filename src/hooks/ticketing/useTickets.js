@@ -7,10 +7,10 @@ import { QUERY_KEYS } from '@/constants/queryKeys';
 const TICKETS_STALE_MS = 60 * 1000;
 
 /** The active store's tickets, or one customer's tickets from every store when partyId is given. */
-export function useTickets({ partyId } = {}) {
+export function useTickets({ partyId, range } = {}) {
   return useQuery({
-    queryKey: QUERY_KEYS.TICKETING.LIST(partyId),
-    queryFn: () => listTickets({ partyId }),
+    queryKey: QUERY_KEYS.TICKETING.LIST(partyId, range),
+    queryFn: () => listTickets({ partyId, range }),
     staleTime: TICKETS_STALE_MS,
   });
 }

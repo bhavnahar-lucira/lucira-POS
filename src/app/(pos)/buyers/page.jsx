@@ -22,6 +22,13 @@ import { groupPurchasesByBuyer } from '@/lib/buyers/groupPurchasesByBuyer';
 import { selectActiveStoreId, selectAvailableStores } from '@/store/slices/storeSlice';
 import { selectIsSuperAdmin } from '@/store/slices/authSlice';
 import { todayDateString } from '@/lib/dateUtils';
+import BuyerCallSheet from '@/components/features/buyers/BuyerCallSheet';
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from '@/components/ui/select';
+import { useBuyerCalls } from '@/hooks/buyers/useBuyerCalls';
+import { isFollowUpDue, isRecentlyCalled } from '@/lib/buyers/buyerCallDisplay';
+import { CALL_FILTER_OPTIONS } from '@/constants/buyerCalls';
 
 import { indianMobileFromQuery } from '@/lib/phoneFormat';
 
@@ -47,6 +54,8 @@ export default function BuyersPage() {
   const [recency, setRecency] = useState('all');
   const [frequency, setFrequency] = useState('all');
   const [sort, setSort] = useState('coins_desc');
+  const [callFilter, setCallFilter] = useState('all');
+  const [callSheetBuyer, setCallSheetBuyer] = useState(null);
   const [coinsRefreshKey, setCoinsRefreshKey] = useState(0);
   const [pagination, setPagination] = useState({ key: '', visibleCount: PAGE_SIZE });
   const prevActiveStoreIdRef = useRef(activeStoreId);
@@ -63,6 +72,7 @@ export default function BuyersPage() {
     : activeStoreId;
   const { purchases, isLoading, isError, refetch } = useBuyerPurchases({ companyId });
   const { sync, isSyncing } = useSyncStorePurchases({ onDone: refetch });
+  const { byCustomer: callsByCustomer, frejunError } = useBuyerCalls(companyId);
   const syncedStoresRef = useRef(new Set());
   useEffect(() => {
     if (companyId == null || syncedStoresRef.current.has(companyId)) return;
@@ -100,7 +110,8 @@ export default function BuyersPage() {
   }, [purchases]);
 
   const hasActiveFilters = documentTypes.length !== ALL_DOCUMENT_TYPES.length || !!fromDate || !!toDate
-    || salesPerson !== ALL_SALES_PERSONS || recency !== 'all' || frequency !== 'all' || sort !== 'coins_desc';
+    || salesPerson !== ALL_SALES_PERSONS || recency !== 'all' || frequency !== 'all' || sort !== 'coins_desc'
+    || callFilter !== 'all';
   const trimmedSearch = indianMobileFromQuery(search) ?? search.trim().toLowerCase();
   const searchedBuyers = useMemo(() => {
     // With a sales person chosen: only the customers they sold to, and only their sales to them
@@ -134,11 +145,26 @@ export default function BuyersPage() {
         || b.customerMobile?.includes(trimmedSearch))
       : grouped;
   }, [purchases, documentTypes, fromDate, toDate, trimmedSearch, salesPerson]);
-  const filteredBuyers = useMemo(
-    () => applyBuyerFilters(searchedBuyers, { recency, frequency, sort, coinsMap: sort === 'coins_desc' ? coinsMap : null }),
-    [searchedBuyers, recency, frequency, sort, coinsMap],
-  );
-  const filterKey = `${documentTypes.join(',')}|${fromDate}|${toDate}|${salesPerson}|${recency}|${frequency}|${sort}|${trimmedSearch}|${purchases.length}`;
+  const filteredBuyers = useMemo(() => {
+    const segmented = applyBuyerFilters(searchedBuyers, { recency, frequency, sort, coinsMap: sort === 'coins_desc' ? coinsMap : null });
+    if (companyId == null) return segmented;
+    const rank = (b) => {
+      const st = callsByCustomer[b._id];
+      if (isFollowUpDue(st)) return 0;
+      return isRecentlyCalled(st) ? 2 : 1;
+    };
+    const matching = callFilter === 'all' ? segmented : segmented.filter((b) => {
+      const r = rank(b);
+      if (callFilter === 'follow_up') return r === 0;
+      if (callFilter === 'called') return isRecentlyCalled(callsByCustomer[b._id]);
+      return r === 1;
+    });
+    return matching
+      .map((b, i) => ({ b, i, r: rank(b) }))
+      .sort((x, y) => x.r - y.r || x.i - y.i)
+      .map((x) => x.b);
+  }, [searchedBuyers, recency, frequency, sort, coinsMap, companyId, callsByCustomer, callFilter]);
+  const filterKey = `${documentTypes.join(',')}|${fromDate}|${toDate}|${salesPerson}|${recency}|${frequency}|${sort}|${callFilter}|${trimmedSearch}|${purchases.length}`;
   if (pagination.key !== filterKey) {
     setPagination({ key: filterKey, visibleCount: PAGE_SIZE });
   }
@@ -175,6 +201,7 @@ export default function BuyersPage() {
     setRecency('all');
     setFrequency('all');
     setSort('coins_desc');
+    setCallFilter('all');
   };
 
   const segmentFilters = {
@@ -296,6 +323,9 @@ export default function BuyersPage() {
             {filteredBuyers.length} buyer{filteredBuyers.length !== 1 ? 's' : ''}{hasActiveFilters ? ' matching filters' : ''}
           </p>
         )}
+        {frejunError && companyId != null && (
+          <p className="text-xs text-destructive">{frejunError}. Calls logged in the POS still show.</p>
+        )}
         {sort === 'coins_desc' && isLoadingCoins && (
           <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100">
             <Loader2 size={13} className="animate-spin text-amber-600 shrink-0" aria-hidden="true" />
@@ -328,6 +358,8 @@ export default function BuyersPage() {
               key={buyer._id}
               buyer={buyer}
               onSelect={() => router.push(`/buyers/${buyer._id}`)}
+              callStatus={callsByCustomer[buyer._id]}
+              onLogCall={companyId != null ? () => setCallSheetBuyer(buyer) : undefined}
             />
           ))
         )}
@@ -430,6 +462,18 @@ export default function BuyersPage() {
 
           <BuyerSegmentFilters {...segmentFilters} />
 
+          {companyId != null && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-medium text-muted-foreground">Calls</span>
+              <Select value={callFilter} onValueChange={setCallFilter}>
+                <SelectTrigger className="h-10 w-full" aria-label="Calls"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {CALL_FILTER_OPTIONS.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+
           <BuyersFilterPanel
             documentTypes={documentTypes}
             onToggleDocumentType={toggleDocumentType}
@@ -445,6 +489,14 @@ export default function BuyersPage() {
           />
         </div>
       </BottomSheet>
+
+      <BuyerCallSheet
+        isOpen={!!callSheetBuyer}
+        onClose={() => setCallSheetBuyer(null)}
+        companyId={companyId}
+        customerId={callSheetBuyer?._id}
+        customerName={callSheetBuyer?.customerName}
+      />
     </div>
   );
 }

@@ -1,12 +1,24 @@
 const getStore = () => require('@/store').store;
 
+// Saves can wait up to ~45s on the server (gate queue + OrnaVerse + one connect retry). A browser that gives up
+// sooner reports a failure while the bill may still be created, so saves get a longer window.
+const SAVE_URL = /\/(create|update|post|cancel|delete|authorizeandpost|approve|reject|submitforapproval)$/i;
+const SAVE_TIMEOUT_MS = 55000;
+
 /**
- * Attaches the response interceptor to the provided Axios instance.
+ * Attaches the request and response interceptors to the provided Axios instance.
  * Called once during axiosInstance creation.
  *
  * @param {import('axios').AxiosInstance} instance
  */
 export const attachInterceptors = (instance) => {
+
+  instance.interceptors.request.use((config) => {
+    if (SAVE_URL.test(String(config.url ?? '').split('?')[0]) && (config.timeout ?? 0) < SAVE_TIMEOUT_MS) {
+      config.timeout = SAVE_TIMEOUT_MS;
+    }
+    return config;
+  });
 
   instance.interceptors.response.use(
     (response) => response,

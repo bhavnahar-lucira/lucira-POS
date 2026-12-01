@@ -8,8 +8,8 @@ import { useSalesPersonOptions } from '@/hooks/schemes/useSalesPersonOptions';
 /**
  * @param {{ companyId: number|null, value: number|null, onChange: (employeeId: number) => void }} props
  */
-export default function SalesPersonSelect({ companyId, value, onChange, placeholder = 'Select jewelry consultant' }) {
-  const { salesPersons, isLoading } = useSalesPersonOptions(companyId);
+export default function SalesPersonSelect({ companyId, value, onChange, placeholder = 'Select jewelry consultant', cacheMs }) {
+  const { salesPersons, isLoading } = useSalesPersonOptions(companyId, { cacheMs });
 
   return (
     <Select

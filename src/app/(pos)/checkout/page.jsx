@@ -37,6 +37,7 @@ import { buildBeginCheckoutData, buildShippingInfoData, buildPaymentFailureData,
 import { formatAmount } from '@/lib/priceUtils';
 import APP_CONFIG from '@/constants/appConfig';
 import { useMetalRateGuard } from '@/hooks/checkout/useMetalRateGuard';
+import { mightHaveBeenSaved } from '@/lib/checkout/placedDocumentCheck';
 
 const { LOYALTY_MODE_TYPE } = APP_CONFIG.PAYMENT_MODES;
 
@@ -228,8 +229,14 @@ function CheckoutScreen() {
     } catch (error) {
       dispatch(setCheckoutInProgress(false));
       const message = error?.serverMessage ?? error?.message ?? null;
-      const query = message ? `&message=${encodeURIComponent(message)}` : '';
-      router.push(`/order-failed?reason=error${query}`);
+      const params = new URLSearchParams({ reason: 'error' });
+      if (message) params.set('message', message);
+      if (mightHaveBeenSaved(error)) {
+        params.set('verify', documentType);
+        params.set('party', String(error.attempt.partyId));
+        params.set('amount', String(error.attempt.netAmount));
+      }
+      router.push(`/order-failed?${params}`);
     }
   };
 

@@ -7,11 +7,15 @@ import PhoneLink from '@/components/shared/PhoneLink';
 import PurchaseHistory from '@/components/features/buyers/PurchaseHistory';
 import { useBuyerHistory } from '@/hooks/buyers/useBuyerHistory';
 import { useRetrieveCustomer } from '@/hooks/customer/useRetrieveCustomer';
+import { useSelector } from 'react-redux';
+import BuyerCallHistory from '@/components/features/buyers/BuyerCallHistory';
+import { selectActiveStoreId } from '@/store/slices/storeSlice';
 
 export default function BuyerDetailPage() {
   const router = useRouter();
   const { customerId } = useParams();
   const { purchases, isLoading } = useBuyerHistory(customerId);
+  const activeStoreId = useSelector(selectActiveStoreId);
 
   const first = purchases[0];
   const purchaseEmail = purchases.find((p) => p.customerEmail)?.customerEmail;
@@ -54,6 +58,10 @@ export default function BuyerDetailPage() {
           </div>
         </div>
       </div>
+
+      {activeStoreId != null && (
+        <BuyerCallHistory companyId={Number(activeStoreId)} customerId={Number(customerId)} customerName={displayName} />
+      )}
 
       <PurchaseHistory customerId={customerId} />
     </div>

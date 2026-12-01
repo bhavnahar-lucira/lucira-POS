@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { toast } from 'sonner';
 import { Plus, X, PauseCircle, History, Share2, ImagePlus } from 'lucide-react';
@@ -146,6 +146,10 @@ export default function CustomEstimateForm({ onDone, ticket = null }) {
   const { options: colorOptions }   = useAttributeOptions(APP_CONFIG.ATTRIBUTE_TYPES.STONE_COLOR);
   const { options: qualityOptions } = useAttributeOptions(APP_CONFIG.ATTRIBUTE_TYPES.STONE_QUALITY);
   const { options: karatOptions }      = useKaratOptions();
+  const pricedKaratOptions = useMemo(
+    () => karatOptions.filter((o) => o.salesFormula > 0 && o.spGravity > 0),
+    [karatOptions],
+  );
   const { options: metalColorOptions } = useAttributeOptions(APP_CONFIG.ATTRIBUTE_TYPES.METAL_COLOR);
 
   const [selectedItem, setSelectedItem] = useState(null);
@@ -297,8 +301,20 @@ export default function CustomEstimateForm({ onDone, ticket = null }) {
         itemGroupId:       metalComponent.item_group_id,
         salesCostingId:    metalComponent.sales_costing_id,
         purchaseCostingId: metalComponent.purchase_costing_id,
+        companyId:         storeId,
       });
-      patchMetalComponent({ karat_id: karatId, karat_name: karatOpt.label, purity: karatOpt.purity, rate: rate || 0 });
+      if (!(rate > 0)) {
+        toast.error(`OrnaVerse has no ${karatOpt.label} rate for today.`);
+        return;
+      }
+      const fromGravity = karatOptions.find((o) => o.value === metalComponent.karat_id)?.spGravity ?? 0;
+      if (fromGravity > 0 && karatOpt.spGravity > 0 && weightNum > 0) {
+        setWeight(String(+(weightNum * karatOpt.spGravity / fromGravity).toFixed(3)));
+      }
+      patchMetalComponent({ karat_id: karatId, karat_name: karatOpt.label, purity: karatOpt.purity, rate });
+      setMetalOnPure(false);
+      setLabourProposal(null);
+      setAppliedLabour(null);
     } catch (err) {
       toast.error(getErrorMessage(err));
     } finally {
@@ -711,7 +727,7 @@ export default function CustomEstimateForm({ onDone, ticket = null }) {
                   value={metalComponent?.karat_id}
                   onChange={handleKaratChange}
                   placeholder="Select karat"
-                  options={karatOptions}
+                  options={pricedKaratOptions}
                   getValue={(o) => o.value}
                   getLabel={(o) => o.label}
                   disabled={isPricingItem}

@@ -1,4 +1,5 @@
 // CAD request tickets — served by our own /api/ticketing routes (website DB + POS file store).
+import { rangeQuery } from '@/lib/ticketing/dateRange';
 
 async function request(path, options) {
   const res = await fetch(path, options);
@@ -9,8 +10,17 @@ async function request(path, options) {
 
 const withParty = (path, partyId) => (partyId ? `${path}?partyId=${partyId}` : path);
 
-export async function listTickets({ partyId } = {}) {
-  return (await request(withParty('/api/ticketing', partyId))).tickets ?? [];
+const withRange = (path, range) => {
+  const qs = rangeQuery(range);
+  return qs ? `${path}${path.includes('?') ? '&' : '?'}${qs}` : path;
+};
+
+export async function listTickets({ partyId, range } = {}) {
+  return (await request(withRange(withParty('/api/ticketing', partyId), range))).tickets ?? [];
+}
+
+export async function getTicketOrderStates(range) {
+  return (await request(withRange('/api/ticketing/summary', range))).orders ?? {};
 }
 
 export async function getTicket(ticketNumber, { partyId } = {}) {

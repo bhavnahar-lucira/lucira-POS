@@ -115,6 +115,9 @@ export const QUERY_KEYS = {
   BUYERS: {
     LIST:    (companyId) => ['buyers', 'list', companyId],
     HISTORY: (customerId) => ['buyers', 'history', customerId],
+    CALLS:        (companyId) => ['buyers', 'calls', companyId],
+    CALL_HISTORY: (companyId, customerId) => ['buyers', 'calls', companyId, 'history', customerId],
+    FOLLOW_UPS:   (companyId) => ['buyers', 'follow-ups', companyId],
   },
 
   ORDERS: {
@@ -306,9 +309,10 @@ export const QUERY_KEYS = {
 
   TICKETING: {
     ALL:           () => ['ticketing'],
-    LIST:          (partyId) => ['ticketing', 'list', partyId ?? 'store'],
+    LIST:          (partyId, range) => ['ticketing', 'list', partyId ?? 'store', range?.from ?? '', range?.to ?? ''],
     DETAIL:        (ticketNumber) => ['ticketing', 'detail', ticketNumber],
     NOTIFICATIONS: () => ['ticketing', 'notifications'],
+    SUMMARY:       (range) => ['ticketing', 'summary', range?.from ?? '', range?.to ?? ''],
   },
 
   VOC: {
