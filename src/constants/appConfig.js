@@ -101,6 +101,11 @@ const APP_CONFIG = {
   },
 
   // ── COMPLIANCE ────────────────────────────────────────────────────────────
+  // OrnaVerse's own default delivery date on a POS Order line when none is
+  // sent — observed live 2026-12-02 (order dated 02/12 got 17/12). Only used
+  // to show the default at checkout; the POS doesn't send it unless changed.
+  ORDER_DEFAULT_DELIVERY_DAYS: 15,
+
   COMPLIANCE: {
     PAN_MANDATORY_THRESHOLD: 200000,
     CASH_DAILY_LIMIT: 199999,

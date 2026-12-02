@@ -11,6 +11,7 @@ import {
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useSelector } from 'react-redux';
+import { selectCartCustomerId, selectCartCustomerContactMobile } from '@/store/slices/cartSlice';
 import { reportInvalidFields } from '@/lib/forms/reportInvalidFields';
 import { useQuery } from '@tanstack/react-query';
 import PhoneNumberField from '@/components/shared/PhoneNumberField';
@@ -119,7 +120,11 @@ function ProfileTab({ customer }) {
   const birthDate  = raw?.birth_date  ? fmtDate(raw.birth_date)  : null;
   const anniversary= raw?.anniversary ? fmtDate(raw.anniversary) : null;
 
-  const oneviewMobile = customerMobile?.replace(/\D/g, '').slice(-10) || null;
+  const cartCustomerId = useSelector(selectCartCustomerId);
+  const cartContactMobile = useSelector(selectCartCustomerContactMobile);
+  const knownMobile = [customerMobile, String(cartCustomerId) === String(customerId) ? cartContactMobile : null]
+    .find((m) => m && !isMaskedValue(String(m)));
+  const oneviewMobile = knownMobile ? String(knownMobile).replace(/\D/g, '').slice(-10) : null;
   const oneviewBaseUrl = process.env.NEXT_PUBLIC_ONEVIEW_BASE_URL;
 
   return (
@@ -166,7 +171,7 @@ function ProfileTab({ customer }) {
       {anniversary && (
         <p className="text-xs text-muted-foreground">Anniversary: {anniversary}</p>
       )}
-      {customerId != null && oneviewMobile && oneviewBaseUrl && (
+      {customerId != null && oneviewBaseUrl && (
         <Button type="button" variant="secondary" size="sm" className="self-start gap-1.5" onClick={async () => {
           const win = window.open('', '_blank');
           try {

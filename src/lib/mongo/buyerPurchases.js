@@ -343,6 +343,18 @@ export async function getBuyerHistory(customerId) {
   return purchases;
 }
 
+/** The customer's full 10-digit mobile from their purchases (never a masked one), or null. */
+export async function findFullMobileForCustomer(customerId) {
+  const db = await getDb();
+  const rows = await db.collection(COLLECTION)
+    .find({ ...environmentMatch(), customerId, customerMobile: { $regex: /^\+?\d{10,13}$/ } }, { projection: { customerMobile: 1 } })
+    .sort({ documentDate: -1 })
+    .limit(1)
+    .toArray();
+  const digits = String(rows[0]?.customerMobile ?? '').replace(/\D/g, '').slice(-10);
+  return digits.length === 10 ? digits : null;
+}
+
 /** Customer ids at a store whose purchases carry this mobile (last 10 digits), newest purchase first. */
 export async function findStoreCustomerIdsByMobile(companyId, mobileKey) {
   if (!mobileKey) return [];

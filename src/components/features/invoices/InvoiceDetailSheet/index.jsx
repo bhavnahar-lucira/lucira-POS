@@ -85,6 +85,11 @@ function InvoiceContent({ raw }) {
                     {specs && (
                       <p className="text-xs text-muted-foreground truncate">{specs}</p>
                     )}
+                    {item.special_instructions && (
+                      <p className="text-xs text-foreground/70 whitespace-pre-line break-words">
+                        <span className="font-medium">Instructions:</span> {item.special_instructions}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <span className="font-medium text-foreground shrink-0">

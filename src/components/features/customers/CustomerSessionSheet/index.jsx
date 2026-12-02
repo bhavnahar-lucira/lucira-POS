@@ -14,6 +14,7 @@ import { useCustomerLookup } from '@/hooks/customer/useCustomerLookup';
 import { useCustomerSearch } from '@/hooks/customer/useCustomerSearch';
 import { useCustomerSession } from '@/hooks/customer/useCustomerSession';
 import WalkInPrompt from '../WalkInPrompt';
+import WalkInMobileDialog from '../WalkInMobileDialog';
 import { useWalkInLookup } from '@/hooks/customer/useWalkInLookup';
 import { useCart } from '@/hooks/cart/useCart';
 import { useEndCustomerVisit } from '@/components/features/voc/VocEndVisitProvider';
@@ -22,6 +23,11 @@ import { selectActiveStoreId } from '@/store/slices/storeSlice';
 import TOAST from '@/constants/toastMessages';
 import APP_CONFIG from '@/constants/appConfig';
 import { indianMobileFromQuery } from '@/lib/phoneFormat';
+import { useQueryClient } from '@tanstack/react-query';
+import { getCrmCustomerByParty, createStoreWalkinVisit } from '@/services/crmService';
+import { QUERY_KEYS } from '@/constants/queryKeys';
+
+const WALKIN_DEDUP_MS = 4 * 60 * 60 * 1000;
 
 function AttachActions({ onAttach }) {
   return (
@@ -60,6 +66,8 @@ export default function CustomerSessionSheet({ isOpen, onClose }) {
   });
   const companyId = useSelector(selectActiveStoreId);
   const [promptCustomer, setPromptCustomer] = useState(null);
+  const [mobileAskCustomer, setMobileAskCustomer] = useState(null);
+  const queryClient = useQueryClient();
   const walkIn = useWalkInLookup();
   const { results: nameResults, isLoading: isNameSearching } = useCustomerSearch(trimmed, {
     enabled: isNameSearch,
@@ -89,18 +97,43 @@ export default function CustomerSessionSheet({ isOpen, onClose }) {
     return session.customerId !== incomingCustomerId;
   };
 
-  const recordWalkIn = async (customerToRecord) => {
-    const raw = [customerToRecord.customerContactMobile, customerToRecord.customerMobile].find((m) => m && !String(m).includes('*'));
-    const mobile = String(raw ?? '').replace(/\D/g, '').slice(-10);
-    if (mobile.length !== 10 || !companyId) {
-      toast.error('Customer attached, but the walk-in needs their full mobile — search by mobile number to record it.');
-      return;
-    }
+  const recordWalkInWithMobile = async (customerToRecord, mobile) => {
     try {
       const result = await walkIn.lookupAsync(mobile);
       if (!result.found) setPromptCustomer({ ...customerToRecord, customerMobile: mobile, isNew: true });
       else if (result.walkInRecorded) setPromptCustomer({ ...customerToRecord, customerMobile: mobile, visitId: result.visitId });
       else toast.info(result.message || 'This customer’s walk-in is already recorded in the last few hours.');
+    } catch (err) {
+      toast.error(err?.serverMessage ?? 'Could not record the walk-in — the customer is attached.');
+    }
+  };
+
+  const recordWalkIn = (customerToRecord) => {
+    if (!companyId) {
+      toast.error('Select a store to record the walk-in — the customer is attached.');
+      return;
+    }
+    const raw = [customerToRecord.customerContactMobile, customerToRecord.customerMobile].find((m) => m && !String(m).includes('*'));
+    const mobile = String(raw ?? '').replace(/\D/g, '').slice(-10);
+    if (mobile.length === 10) recordWalkInWithMobile(customerToRecord, mobile);
+    else recordWalkInByCrmRecord(customerToRecord);
+  };
+
+  const recordWalkInByCrmRecord = async (customerToRecord) => {
+    try {
+      const crm = await getCrmCustomerByParty(customerToRecord.customerId);
+      if (!crm?.customer_id) {
+        setMobileAskCustomer(customerToRecord);
+        return;
+      }
+      const cutoff = Date.now() - WALKIN_DEDUP_MS;
+      if ((crm.customer_visits ?? []).some((v) => Date.parse(v.date) >= cutoff)) {
+        toast.info('This customer’s visit is already recorded in the last 4 hours.');
+        return;
+      }
+      const visitId = await createStoreWalkinVisit({ crmCustomerId: crm.customer_id, companyId });
+      queryClient.invalidateQueries({ queryKey: QUERY_KEYS.CRM.VISITS(companyId) });
+      setPromptCustomer({ ...customerToRecord, visitId });
     } catch (err) {
       toast.error(err?.serverMessage ?? 'Could not record the walk-in — the customer is attached.');
     }
@@ -250,6 +283,11 @@ export default function CustomerSessionSheet({ isOpen, onClose }) {
         </div>
       </BottomSheet>
       <WalkInPrompt customer={promptCustomer} onClose={() => setPromptCustomer(null)} />
+      <WalkInMobileDialog
+        customer={mobileAskCustomer}
+        onConfirmed={(mobile) => recordWalkInWithMobile(mobileAskCustomer, mobile)}
+        onClose={() => setMobileAskCustomer(null)}
+      />
     </>
   );
 }

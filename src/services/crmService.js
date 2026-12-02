@@ -40,6 +40,24 @@ export async function getCrmLeads({ take = 100, skip = 0 } = {}) {
   return response.data;
 }
 
+/** The CRM record linked to a POS customer (party), with its customer_visits, or null. */
+export async function getCrmCustomerByParty(partyId) {
+  const response = await axiosInstance.post(API.CRM.CUSTOMER_LIST, { Take: 1, EqualityFilter: { party_id: partyId } });
+  return response.data?.Entities?.[0] ?? null;
+}
+
+/**
+ * Records a Store Walkin visit by CRM customer id — no mobile needed, so it works for masked store-login customers.
+ * Verified LIVE 2026-12-01 with a store login (visit 6156, deleted after). Unlike WalkIn/Lookup it has no 4-hour dedup.
+ * @returns {Promise<number|null>} the new visit id
+ */
+export async function createStoreWalkinVisit({ crmCustomerId, companyId }) {
+  const response = await axiosInstance.post(API.CRM.CUSTOMER_VISITS_CREATE, {
+    Entity: { customer_id: crmCustomerId, company_id: companyId, date: new Date().toISOString(), visit_type: 1, source: 'Store Walkin' },
+  });
+  return response.data?.EntityId ?? null;
+}
+
 /** Lookup values for WalkIn/Register's source_id. */
 export async function getSources() {
   const response = await axiosInstance.post(API.CRM.SOURCES_LIST, { Take: 0 });

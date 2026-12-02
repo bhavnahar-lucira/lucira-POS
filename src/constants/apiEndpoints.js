@@ -424,6 +424,7 @@ const API = {
     CUSTOMER_LIST:                'Services/CRM/Customer/List',
     SOURCES_LIST:                 'Services/CRM/Sources/List',
     CUSTOMER_VISITS_LIST:         'Services/CRM/CustomerVisits/List',
+    CUSTOMER_VISITS_CREATE:       'Services/CRM/CustomerVisits/Create',
     LOYALTY_CHECKOUT_SETTINGS:    'Services/CRM/LoyaltyCheckout/GetSettings',
     LOYALTY_CHECKOUT_PREVIEW:     'Services/CRM/LoyaltyCheckout/Preview',
   },

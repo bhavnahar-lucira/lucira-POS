@@ -128,11 +128,12 @@ export function useCreateInvoice() {
      *   salesPersonId: number,
      *   pricedLineItems?:  object[],  // post-promotion lines from useCheckoutPricing
      *   promotionDetails?: object[],  // its invoice_promotions rows
+     *   specialInstructions?: string, // saved on every invoice line (InvoiceItemsRow.special_instructions)
      * }} params
      */
     mutationFn: async ({
       paymentModes, narration, salesPersonId, pricedLineItems,
-      promotionDetails: promotionDetailsArg, panNumber,
+      promotionDetails: promotionDetailsArg, panNumber, specialInstructions,
     }) => {
       if (!headerConfig.isReady) {
         if (headerConfig.isError) headerConfig.refetch();
@@ -162,6 +163,12 @@ export function useCreateInvoice() {
         });
         lineItems = promoted.lineItems;
         promotionDetails = promoted.promotionDetails;
+      }
+
+      // Per-line in OrnaVerse (no header field) — see useCreateOrder.js.
+      const instructions = specialInstructions?.trim();
+      if (instructions) {
+        lineItems = lineItems.map((row) => ({ ...row, special_instructions: instructions }));
       }
 
       const entity = buildInvoiceEntity({

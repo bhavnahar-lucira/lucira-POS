@@ -7,5 +7,5 @@ export function signOneviewToken ({ partyId, mobile }) {
         throw new Error('Secret key is not set.')
     }
 
-    return jwt.sign({ party_id: partyId, mobile }, ONEVIEW_JWT_SECRET, {expiresIn: '60s'})
+    return jwt.sign({ party_id: partyId, ...(mobile && { mobile }) }, ONEVIEW_JWT_SECRET, {expiresIn: '60s'})
 }
