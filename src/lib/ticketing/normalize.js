@@ -19,7 +19,7 @@ export function compareVersions(a, b) {
   return 0;
 }
 
-const absoluteCadUrl = (url) => (/^https?:\/\//i.test(url) ? url : `${CAD_BASE_URL}/${String(url).replace(/^\//, '')}`);
+export const absoluteCadUrl = (url) => (/^https?:\/\//i.test(url) ? url : `${CAD_BASE_URL}/${String(url).replace(/^\//, '')}`);
 
 /** Designs shared by the CAD panel, newest first, each with the store's recorded customer decision. */
 export function ticketDesigns(ticket) {

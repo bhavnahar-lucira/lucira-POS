@@ -4,6 +4,7 @@ import { useCallback } from 'react';
 import { toast } from 'sonner';
 
 import { login as loginToOrnaverse, logout as logoutFromOrnaverse } from '@/services/authService';
+import { markLoginChime } from '@/lib/notificationSound';
 import { getUserStores }       from '@/services/storeService';
 
 import {
@@ -53,6 +54,7 @@ export function useAuth() {
     const { username: signedInAs, isSuperAdmin } = await loginToOrnaverse(username, password);
 
     dispatch(setAuthenticated({ username: signedInAs, isSuperAdmin }));
+    markLoginChime();
     dispatch(clearStore());
     dispatch(clearCart({ reason: 'session_reset' }));
     dispatch(clearRecentlyViewed());

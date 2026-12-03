@@ -8,8 +8,9 @@ import { Check, CheckCircle2, ClipboardCheck, MessageSquareWarning, Pencil, Plus
 
 import TicketFileThumb from '@/components/features/ticketing/TicketFileThumb';
 import TicketComments from '@/components/features/ticketing/TicketComments';
+import TicketHistory from '@/components/features/ticketing/TicketHistory';
 import {
-  HoldButton, ResponseStatusBar, ResponseTimesCard, ResponseHistoryDetail,
+  HoldButton, ResponseStatusBar, ResponseTimesCard,
 } from '@/components/features/ticketing/ResponseTimer';
 import TicketRequestFields, { EMPTY_SPECS, NameSelect } from '@/components/features/ticketing/TicketRequestFields';
 import { productProblem } from '@/components/features/ticketing/TicketMultiForm';
@@ -756,7 +757,6 @@ export default function TicketMultiDetail({ ticket, partyId }) {
   const pendingConfirmation = active.filter((i) => i.status === TICKET_STATUS.G2D_APPROVED);
   const waitingG2d = active.filter((i) => [TICKET_STATUS.AWAITING_G2D, TICKET_STATUS.G2D_SHARED].includes(i.status) && !i.order_details);
   const notFinal = active.filter((i) => i.status !== TICKET_STATUS.FINAL_RECEIVED);
-  const history = [...(ticket.history ?? [])].reverse();
   const profile = ticket.customer_profile;
   const orderDetails = ticket.order_details;
   const confirmedAmount = sumOrNull(active.map((i) => i.order_details?.order_amount));
@@ -837,7 +837,7 @@ export default function TicketMultiDetail({ ticket, partyId }) {
           ))}
         </div>
 
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-4 lg:sticky lg:top-4 lg:self-start lg:max-h-[calc(100dvh-7.5rem)] lg:overflow-y-auto lg:overscroll-contain lg:pr-1 [scrollbar-width:thin]">
           <Card title="Customer">
             <InfoGrid
               columns="sm:grid-cols-2 lg:grid-cols-1"
@@ -877,41 +877,14 @@ export default function TicketMultiDetail({ ticket, partyId }) {
 
           <ResponseTimesCard ticket={ticket} Card={Card} />
 
-          <Card title="History">
-            <ol className="flex flex-col gap-3 border-l border-border pl-4">
-              {history.map((entry, i) => (
-                <li key={i} className="relative text-sm">
-                  <span className="absolute -left-[21px] top-1.5 size-2 rounded-full bg-primary" aria-hidden="true" />
-                  <p className="font-medium">
-                    {MULTI_ACTION_LABELS[entry.action] ?? entry.action}
-                    {entry.item_id ? ` · ${entry.item_id}` : ''}
-                    {entry.changes?.version ? ` · ${versionText(entry.changes.version)}` : ''}
-                    {entry.changes?.round ? ` · Round ${entry.changes.round}` : ''}
-                  </p>
-                  <p className="text-xs text-muted-foreground">{formatDateTime(entry.at)} · {entry.user}{entry.store_code ? ` (${entry.store_code})` : ''}</p>
-                  <ResponseHistoryDetail entry={entry} />
-                  {entry.changes?.item_ids && <p className="text-xs text-muted-foreground">{entry.changes.item_ids.join(', ')}</p>}
-                  {entry.changes?.document_no && (
-                    <p className="text-xs text-muted-foreground">Order {entry.changes.document_no}{entry.changes.net_amount ? ` · ${formatAmountOrDash(entry.changes.net_amount)}` : ''}</p>
-                  )}
-                  {entry.changes?.order_amount && (
-                    <p className="text-xs text-muted-foreground">
-                      Order {formatAmountOrDash(entry.changes.order_amount)}
-                      {entry.changes.amount_received ? ` · advance ${formatAmountOrDash(entry.changes.amount_received)}` : ''}
-                      {entry.changes.advance_receipt_no ? ` (receipt ${entry.changes.advance_receipt_no})` : ''}
-                    </p>
-                  )}
-                  {entry.note && <p className="text-xs text-muted-foreground whitespace-pre-line">“{entry.note}”</p>}
-                  {entry.changes?.feedback && <p className="text-xs text-muted-foreground whitespace-pre-line">“{entry.changes.feedback}”</p>}
-                  {entry.changes?.reason && <p className="text-xs text-muted-foreground whitespace-pre-line">“{entry.changes.reason}”</p>}
-                  {entry.changes?.mismatches?.map((m) => (
-                    <p key={m.label} className="text-xs text-red-700 dark:text-red-300">{m.label}: {formatAmountOrDash(m.workflow)} vs {formatAmountOrDash(m.reference)}</p>
-                  ))}
-                  {entry.changes?.note && <p className="text-xs text-muted-foreground whitespace-pre-line">“{entry.changes.note}”</p>}
-                </li>
-              ))}
-            </ol>
-          </Card>
+          <TicketHistory
+            history={ticket.history ?? []}
+            labels={MULTI_ACTION_LABELS}
+            Card={Card}
+            requests={items.map((item) => ({ item_id: item.item_id, specs: item.requested_specs, images: item.reference_images ?? [] }))}
+            showItemIds
+            requirementTexts={items.flatMap((item) => [item.requested_specs?.requirement_notes, item.requested_specs?.description])}
+          />
         </div>
       </div>
 

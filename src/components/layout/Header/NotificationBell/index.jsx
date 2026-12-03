@@ -1,10 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { motion, useReducedMotion } from 'motion/react';
 import { useSelector } from 'react-redux';
+import { toast } from 'sonner';
 import { Bell, BellOff, Truck, ClipboardCheck, PhoneCall, Store } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -18,8 +19,12 @@ import { formatAmountOrDash } from '@/lib/priceUtils';
 import { useBuyerFollowUps } from '@/hooks/buyers/useBuyerCalls';
 import { selectActiveStoreId } from '@/store/slices/storeSlice';
 import { formatCallTime } from '@/lib/buyers/buyerCallDisplay';
+import { primeNotificationSound, playNotificationSound, takeLoginChime } from '@/lib/notificationSound';
 
 const SEEN_KEY = 'pos.ticketNotificationsSeen';
+// Notifications that already rang, so each one chimes once (and not again in another tab or after a reload).
+const ANNOUNCED_KEY = 'pos.notificationsAnnounced';
+const ANNOUNCED_MAX = 500;
 const SHAKE = { rotate: [0, -16, 14, -10, 8, -4, 0] };
 
 // Overdue reminders and future birthdays are excluded: they are not news, so they never make the bell shake.
@@ -50,6 +55,20 @@ function readSeen() {
   } catch {
     return new Set();
   }
+}
+
+function readAnnounced() {
+  try {
+    return JSON.parse(localStorage.getItem(ANNOUNCED_KEY) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+
+function writeAnnounced(keys) {
+  try {
+    localStorage.setItem(ANNOUNCED_KEY, JSON.stringify(keys.slice(-ANNOUNCED_MAX)));
+  } catch {}
 }
 
 function writeSeen(keys) {
@@ -193,6 +212,7 @@ export default function NotificationBell() {
     router.push(`/customers/${event.partyId}?name=${encodeURIComponent(event.name ?? '')}`);
   };
   const hasUnseen = keys.some((k) => !seen.has(k));
+  useEffect(() => { primeNotificationSound(); }, []);
 
   const handleOpenChange = (next) => {
     setOpen(next);
@@ -201,6 +221,34 @@ export default function NotificationBell() {
       setSeen(new Set(keys));
     }
   };
+
+  // Sound rules (always on):
+  //  - Right after login, once the ticket feed has loaded: chime + toast if anything needs attention. This
+  //    also covers everything that arrived while the operator was logged out.
+  //  - After that: chime once for every notification not yet opened in the bell and not already announced,
+  //    whenever the polled feeds change (each one rings once, across reloads and tabs).
+  const keySignature = keys.join('|');
+  const feedLoaded = data !== undefined;
+  useEffect(() => {
+    const announced = readAnnounced();
+    const announcedSet = new Set(announced);
+    const fresh = keys.filter((k) => !seen.has(k) && !announcedSet.has(k));
+    if (fresh.length) writeAnnounced([...announced, ...fresh]);
+
+    if (feedLoaded && takeLoginChime()) {
+      if (total > 0) {
+        playNotificationSound();
+        toast.info(`${total} ${total === 1 ? 'item needs' : 'items need'} your attention`, {
+          description: fresh.length ? `${fresh.length} new since you last checked.` : 'Open the bell to see them.',
+          action: { label: 'View', onClick: () => handleOpenChange(true) },
+          duration: 10000,
+        });
+      }
+      return;
+    }
+    if (fresh.length) playNotificationSound();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the notification set, not array identity
+  }, [keySignature, feedLoaded]);
 
   const countLabel = total > 99 ? '99+' : total;
 

@@ -32,6 +32,8 @@ export function useTicketNotifications() {
     queryFn: getTicketNotifications,
     staleTime: 30 * 1000,
     refetchInterval: 60 * 1000,
+    // Keep checking while the POS tab is in the background, so the notification chime still reaches the counter.
+    refetchIntervalInBackground: true,
   });
 }
 
