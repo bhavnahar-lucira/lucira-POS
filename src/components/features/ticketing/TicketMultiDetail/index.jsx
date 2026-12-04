@@ -9,6 +9,7 @@ import { Check, CheckCircle2, ClipboardCheck, MessageSquareWarning, Pencil, Plus
 import TicketFileThumb from '@/components/features/ticketing/TicketFileThumb';
 import TicketComments from '@/components/features/ticketing/TicketComments';
 import TicketHistory from '@/components/features/ticketing/TicketHistory';
+import QuoteButton from '@/components/features/ticketing/TicketQuote';
 import {
   HoldButton, ResponseStatusBar, ResponseTimesCard,
 } from '@/components/features/ticketing/ResponseTimer';
@@ -147,16 +148,19 @@ function ProductCard({ ticket, item, partyId, run, isPending, canChange }) {
             <span className="text-xs text-muted-foreground">Budget {formatAmountOrDash(requested.budget)}</span>
           )}
         </div>
-        {canChange && !cancelled && (
+        {!cancelled && (g2d.length > 0 || canChange) && (
           <div className="flex flex-wrap gap-2">
-            {status === TICKET_STATUS.AWAITING_G2D && (
+            {g2d.length > 0 && <QuoteButton product={item} ticket={ticket} productId={item.item_id} />}
+            {canChange && status === TICKET_STATUS.AWAITING_G2D && (
               <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5" onClick={() => setDialog('edit')}>
                 <Pencil size={14} aria-hidden="true" /> Update request
               </Button>
             )}
-            <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5 text-destructive" onClick={() => setDialog('cancel')}>
-              <XCircle size={14} aria-hidden="true" /> Cancel product
-            </Button>
+            {canChange && (
+              <Button type="button" variant="outline" size="sm" className="h-9 gap-1.5 text-destructive" onClick={() => setDialog('cancel')}>
+                <XCircle size={14} aria-hidden="true" /> Cancel product
+              </Button>
+            )}
           </div>
         )}
       </div>

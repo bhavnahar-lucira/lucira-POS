@@ -8,6 +8,7 @@ import TicketFileThumb from '@/components/features/ticketing/TicketFileThumb';
 import TicketOrderPanel from '@/components/features/ticketing/TicketOrderPanel';
 import TicketComments from '@/components/features/ticketing/TicketComments';
 import TicketHistory from '@/components/features/ticketing/TicketHistory';
+import QuoteButton from '@/components/features/ticketing/TicketQuote';
 import {
   HoldButton, ResponseStatusBar, ResponseTimesCard, RESPONSE_ACTION_LABELS,
 } from '@/components/features/ticketing/ResponseTimer';
@@ -745,12 +746,15 @@ export default function TicketDetail({ ticket, partyId }) {
             {ticket.customer_name} · {requested.category ?? '—'} · Raised {formatDateTime(ticket.created_at)}
           </p>
         </div>
-        {isLive && (
+        {(isLive || (g2d.length > 0 && !isCancelled)) && (
           <div className="flex flex-wrap gap-2">
-            <HoldButton ticket={ticket} run={run} isPending={action.isPending} />
-            <Button type="button" className="h-11 gap-1.5 bg-red-600 text-white hover:bg-red-700 hover:text-white" onClick={() => setDialog('cancel')}>
-              <XCircle size={16} aria-hidden="true" /> Cancel ticket
-            </Button>
+            {g2d.length > 0 && !isCancelled && <QuoteButton product={ticket} productId={ticket.ticket_number} className="h-11" />}
+            {isLive && <HoldButton ticket={ticket} run={run} isPending={action.isPending} />}
+            {isLive && (
+              <Button type="button" className="h-11 gap-1.5 bg-red-600 text-white hover:bg-red-700 hover:text-white" onClick={() => setDialog('cancel')}>
+                <XCircle size={16} aria-hidden="true" /> Cancel ticket
+              </Button>
+            )}
           </div>
         )}
       </div>

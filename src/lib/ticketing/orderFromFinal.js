@@ -3,6 +3,7 @@ import { getItemSizesByType, getStoneRate } from '@/services/customEstimateServi
 import { matchCustomItem } from '@/lib/estimation/prefillFromTicket';
 import {
   DIAMOND_ITEM_GROUP_ID, STONE_UOC_ID, STONE_UOM_ID, norm, matchLabel, resolveStone, findSize, withResolvedAttributes,
+  stoneItemChoices,
 } from '@/lib/ticketing/attributeMatch';
 import { finalSku } from '@/lib/ticketing/normalize';
 import APP_CONFIG from '@/constants/appConfig';
@@ -17,6 +18,12 @@ const MAKING_CHARGES_OP = {
 const karatNumber = (v) => String(v ?? '').match(/\d+/)?.[0] ?? null;
 const round2 = (n) => +(Number(n) || 0).toFixed(2);
 const num = (v) => (v == null || v === '' ? null : Number(v));
+// Approved-design specs are free text from the CAD panel ("2 ct", "65", or "D w=0.48ct / GS w=0.92ct"): a single
+// number (with an optional unit) is compared; anything else is skipped rather than shown as NaN.
+const specNumber = (v) => {
+  const m = String(v ?? '').match(/^\s*(\d+(?:\.\d+)?)\s*(?:ct|cts|carat|carats|pcs|pc|pieces)?\s*$/i);
+  return m ? Number(m[1]) : null;
+};
 
 /** Design SKU and image link in the line fields OrnaVerse's Order Fulfilment shows when HO raises the PO. */
 export function ticketLineNotes(final, ticket) {
@@ -111,11 +118,11 @@ export async function buildOrderFromFinal(final, ticket, lookups, overrides = {}
   const workflowStonesTotal = round2(workflowStones.reduce((t, s) => t + (num(s.amount) ?? 0), 0));
   const specs = ticket.specs ?? {};
   const workflowDiamonds = workflowStones.filter((s) => s.groupId === DIAMOND_ITEM_GROUP_ID || norm(s.group) === 'diamond');
-  if (num(specs.diamond_weight) != null && workflowDiamonds.length) {
-    checks.push(check('Diamond weight (ct) vs approved design', +workflowDiamonds.reduce((t, s) => t + (num(s.weight) ?? 0), 0).toFixed(3), num(specs.diamond_weight), { unit: '' }));
+  if (specNumber(specs.diamond_weight) != null && workflowDiamonds.length) {
+    checks.push(check('Diamond weight (ct) vs approved design', +workflowDiamonds.reduce((t, s) => t + (num(s.weight) ?? 0), 0).toFixed(3), specNumber(specs.diamond_weight), { unit: '' }));
   }
-  if (num(specs.diamond_pieces) != null && workflowDiamonds.length) {
-    checks.push(check('Diamond pieces vs approved design', workflowDiamonds.reduce((t, s) => t + (num(s.pieces) ?? 0), 0), num(specs.diamond_pieces), { unit: '' }));
+  if (specNumber(specs.diamond_pieces) != null && workflowDiamonds.length) {
+    checks.push(check('Diamond pieces vs approved design', workflowDiamonds.reduce((t, s) => t + (num(s.pieces) ?? 0), 0), specNumber(specs.diamond_pieces), { unit: '' }));
   }
 
   const stones = [];
@@ -137,7 +144,35 @@ export async function buildOrderFromFinal(final, ticket, lookups, overrides = {}
       continue;
     }
     review.push(...notes);
-    for (const u of open) {
+
+    // The raw-material item this stone is booked against. With no exact match, staff pick the actual OrnaVerse
+    // stone item (same group/type/shape) instead of colour and quality values that may not exist on any item.
+    let pickedItem = null;
+    let stoneOpen = open;
+    if (type?.type_id) {
+      const ids = {
+        base_item_id: defaults.baseItemId, item_group_id: group.item_group_id, type_id: type.type_id,
+        shape_id: shape.value, stone_color_id: color.value, quality_id: quality.value,
+      };
+      const { exact, candidates } = await stoneItemChoices(ids).catch(() => ({ exact: null, candidates: [] }));
+      if (!exact && candidates.length) {
+        const key = `item:${norm(group.item_group_name)}:${norm(s.type)}:${norm(s.shape)}:${norm(s.color)}:${norm(s.quality)}`;
+        pickedItem = overrides[key] != null ? candidates.find((i) => i.item_id === overrides[key]) ?? null : null;
+        stoneOpen = open.filter((u) => u.field === 'type');
+        const existing = unresolved.find((x) => x.key === key);
+        if (existing) existing.stones += 1;
+        else {
+          unresolved.push({
+            key, field: 'item', name: 'item', stones: 1, desc,
+            raw: [s.shape, s.color, s.quality].filter(Boolean).join(' · '),
+            chosen: pickedItem?.item_id ?? null,
+            options: candidates.map((i) => ({ value: i.item_id, label: [i.item_code, i.item_name !== i.item_code ? i.item_name : null].filter(Boolean).join(' · ') })),
+          });
+        }
+        if (pickedItem) review.push(`${desc}: booked as OrnaVerse stone ${pickedItem.item_code} (chosen by staff).`);
+      }
+    }
+    for (const u of stoneOpen) {
       const key = overrideKey(u.field);
       const existing = unresolved.find((x) => x.key === key);
       if (existing) existing.stones += 1;
@@ -178,6 +213,10 @@ export async function buildOrderFromFinal(final, ticket, lookups, overrides = {}
       attribute: '', item_code: '', is_customer_item: false,
       sales_costing_id: defaults.salesCostingId, purchase_costing_id: defaults.purchaseCostingId,
       is_configurable: false, shape_id: shape.value, stone_color_id: color.value, quality_id: quality.value,
+      ...(pickedItem && {
+        rm_id: pickedItem.item_id, rm_attribute_id: pickedItem.item_attribute_id ?? 0,
+        shape_id: pickedItem.shape_id ?? 0, stone_color_id: pickedItem.stone_color_id ?? 0, quality_id: pickedItem.quality_id ?? 0,
+      }),
     });
   }
 
@@ -247,10 +286,14 @@ export async function buildOrderFromFinal(final, ticket, lookups, overrides = {}
   };
 
   let line;
-  try {
-    line = await withResolvedAttributes(builtLine);
-  } catch (err) {
-    return { blockers: [err.message], warnings, review, unresolved, checks };
+  // While staff still have a value (or a stone item) to choose, the line can't be resolved yet — show the choices
+  // rather than the "not found" error those very choices fix.
+  if (!unresolved.some((u) => u.chosen == null)) {
+    try {
+      line = await withResolvedAttributes(builtLine);
+    } catch (err) {
+      return { blockers: [err.message], warnings, review, unresolved, checks };
+    }
   }
 
   return {

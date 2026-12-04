@@ -74,6 +74,21 @@ async function findStoneItem(c) {
   return candidates.sort((a, b) => rank(a) - rank(b) || a.item_id - b.item_id)[0] ?? null;
 }
 
+/**
+ * For a stone with no exact raw-material item: OrnaVerse's stone items of the same group and type (and shape, when
+ * any share it), for staff to pick the right one — e.g. a colour stone whose item carries no colour/quality at all.
+ * @returns {Promise<{ exact: object|null, candidates: object[] }>}
+ */
+export async function stoneItemChoices(c) {
+  const exact = await findStoneItem(c);
+  if (exact) return { exact, candidates: [] };
+  const all = (await rawMaterialItems(c.base_item_id)).filter((i) => !isCustomerStone(i) && i.item_group_id === c.item_group_id);
+  const sameType = c.type_id ? all.filter((i) => i.type_id === c.type_id) : all;
+  const pool = sameType.length ? sameType : all;
+  const sameShape = c.shape_id ? pool.filter((i) => i.shape_id === c.shape_id) : [];
+  return { exact: null, candidates: (sameShape.length ? sameShape : pool).sort((a, b) => String(a.item_code).localeCompare(String(b.item_code))) };
+}
+
 async function resolveComponent(c) {
   if (c.base_item_id === METAL_BASE_ITEM_ID) {
     const resolved = await getComponentAttribute(c).catch(() => null);
@@ -82,7 +97,9 @@ async function resolveComponent(c) {
     }
     return resolved.attribute_code === c.attribute ? c : { ...c, rm_attribute_id: resolved.attribute_id, attribute: resolved.attribute_code };
   }
-  const item = await findStoneItem(c);
+  // A raw-material item staff picked for this stone (see stoneItemChoices) wins over matching by attributes.
+  const picked = c.rm_id ? (await rawMaterialItems(c.base_item_id)).find((i) => i.item_id === c.rm_id) : null;
+  const item = picked ?? await findStoneItem(c);
   if (!item) {
     throw new Error(`OrnaVerse has no raw-material item for ${describeComponent(c)} — ask HO to create it before ordering.`);
   }
