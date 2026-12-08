@@ -2,6 +2,7 @@
 // SERVER-ONLY. Read-only view of the workflow panel's orders (website DB `order_workflows`),
 // mapped to the POS workflow-orders API shape.
 import { getWebsiteDb } from '@/lib/mongo/websiteClient';
+import { getTicketsCollection } from '@/lib/ticketing/ticketStore';
 
 const COLLECTION = 'order_workflows';
 const MAX_LIMIT = 250;
@@ -190,7 +191,7 @@ export async function getWorkflowOrders(params = {}) {
 async function ticketDocumentNos(docs, env) {
   const numbers = [...new Set(docs.map((d) => d.orderNumber?.match(/^#ORD-(.+)$/)?.[1]).filter(Boolean))];
   if (!numbers.length) return new Map();
-  const tickets = await (await getWebsiteDb()).collection('pos_cad_tickets')
+  const tickets = await (await getTicketsCollection())
     .find({ ...(env ? { env } : {}), ticket_number: { $in: numbers } }, { projection: { ticket_number: 1, 'pos_order.document_no': 1 } })
     .toArray();
   return new Map(tickets.map((t) => [t.ticket_number, t.pos_order?.document_no ?? null]));
@@ -223,7 +224,7 @@ async function findBoundWorkflows(docNos, env, projection) {
   if (!docNos.length) return new Map();
   const db = await getWebsiteDb();
   const envFilter = env ? { env } : {};
-  const tickets = db.collection('pos_cad_tickets');
+  const tickets = await getTicketsCollection();
   const ticketProjection = { ticket_number: 1, order_number: 1, orderNumber: 1, 'pos_order.document_no': 1 };
 
   const placing = await tickets.find({ ...envFilter, 'pos_order.document_no': { $in: docNos } }, { projection: ticketProjection }).toArray();

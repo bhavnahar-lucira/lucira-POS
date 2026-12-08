@@ -1,5 +1,5 @@
-// SERVER-ONLY. The website DB (shopify-app) is the source of truth for tickets — the
-// lucirajewelry.cloud workflow panel reads and writes the same collection. The POS DB only
+// SERVER-ONLY. The shared ticket store (website MongoDB, or Postgres — see ./ticketStore) is the source of truth
+// for tickets — the lucirajewelry.cloud workflow panel reads and writes the same tickets. The POS DB only
 // receives the original files and a write-only raw copy of each ticket; it is never read for status.
 // Every ticket carries `env` (UAT/LIVE, from the session) and is only ever read back within that env.
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -7,34 +7,17 @@ import { GridFSBucket } from 'mongodb';
 import jwt from 'jsonwebtoken';
 
 import { getDb } from '@/lib/mongo/client';
-import { getWebsiteDb } from '@/lib/mongo/websiteClient';
 import { getUserStoresCached, postUpstream } from '@/lib/reports/serverAccess';
 import { toPublicTicket } from './normalize';
 import { goldKarat } from './constants';
+import { getTicketsCollection } from './ticketStore';
 
 export { toPublicTicket };
+// Ticket storage (MongoDB or Postgres, by POS_CAD_TICKETS_DB) lives in ./ticketStore.
+export { getTicketsCollection, createTicket } from './ticketStore';
 
-const TICKETS = 'pos_cad_tickets';
 const RAW_COPY = 'cadTickets_POS';
 const FILE_BUCKET = 'ticketFiles_POS';
-
-let indexesReady = null;
-
-export async function getTicketsCollection() {
-  const col = (await getWebsiteDb()).collection(TICKETS);
-  indexesReady ??= Promise.all([
-    col.createIndex({ env: 1, ticket_number: 1 }, { unique: true }),
-    col.createIndex({ env: 1, store_id: 1, created_at: -1 }),
-    col.createIndex({ env: 1, customer_party_id: 1 }),
-    col.createIndex({ env: 1, status: 1 }),
-    col.createIndex({ env: 1, store_code: 1, ticket_year: 1, ticket_seq: -1 }),
-  ]).catch((err) => {
-    indexesReady = null;
-    throw err;
-  });
-  await indexesReady;
-  return col;
-}
 
 export async function getFileBucket() {
   return new GridFSBucket(await getDb(), { bucketName: FILE_BUCKET });
@@ -134,41 +117,6 @@ export async function getSessionStore(session) {
   if (!session.companyId) return null;
   const stores = await getUserStoresCached(session);
   return stores.find((s) => s.company_id === session.companyId) ?? null;
-}
-
-/**
- * Inserts the ticket under the next number for its env + store + year, e.g. FCS-26-0007.
- * The number is the highest existing ticket_seq + 1; the unique (env, ticket_number) index
- * turns a simultaneous insert into a duplicate-key error, which simply retries with the next number.
- */
-export async function insertTicketWithNumber(ticket) {
-  const col = await getTicketsCollection();
-  const yy = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', year: '2-digit' }).format(new Date());
-  const year = Number(yy);
-
-  const [last] = await col
-    .find({ env: ticket.env, store_code: ticket.store_code, ticket_year: year }, { projection: { ticket_seq: 1 } })
-    .sort({ ticket_seq: -1 })
-    .limit(1)
-    .toArray();
-  let seq = last?.ticket_seq ?? 0;
-
-  for (let attempt = 0; attempt < 50; attempt++) {
-    seq += 1;
-    const doc = {
-      ...ticket,
-      ticket_number: `${ticket.store_code}-${yy}-${String(seq).padStart(4, '0')}`,
-      ticket_year: year,
-      ticket_seq: seq,
-    };
-    try {
-      await col.insertOne(doc);
-      return doc;
-    } catch (err) {
-      if (err?.code !== 11000) throw err;
-    }
-  }
-  throw new Error('Could not allocate a ticket number');
 }
 
 /** Super admins see every ticket, stores their own, and any store can reach a ticket through its customer's profile. */

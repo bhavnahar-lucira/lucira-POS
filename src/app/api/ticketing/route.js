@@ -5,7 +5,7 @@ import { createTicketSchema, createMultiTicketSchema } from '@/validators/ticket
 import { PANEL_STATE, MULTI_PRODUCT_TICKETS_ENABLED, TICKET_FORMAT_MULTI } from '@/lib/ticketing/constants';
 import { newTicketItem, TICKET_OPEN } from '@/lib/ticketing/multiActions';
 import {
-  getTicketsCollection, getSessionStore, insertTicketWithNumber, claimFiles, getCustomerProfileSnapshot,
+  getTicketsCollection, getSessionStore, createTicket, claimFiles, getCustomerProfileSnapshot,
   historyEntry, toPublicTicket, saveRawCopy, notifyCloud,
 } from '@/lib/ticketing/server';
 import { createdAtFilter } from '@/lib/ticketing/dateRange';
@@ -80,7 +80,8 @@ export async function POST(request) {
   try {
     const profile = await getCustomerProfileSnapshot(session, customer.party_id);
     const now = new Date();
-    const ticket = await insertTicketWithNumber({
+    // Files are claimed under the new ticket number before the ticket is kept; invalid files → nothing saved.
+    const ticket = await createTicket({
       env: session.env,
       order_source: 'POS',
       store_id: store.company_id,
@@ -107,16 +108,13 @@ export async function POST(request) {
       cancelled_at: null,
       cancelled_by: null,
       history: [historyEntry(session, store, 'ticket_created')],
+    }, async (draft) => {
+      const referenceImages = await claimFiles(request, fileIds, draft.ticket_number);
+      return referenceImages ? { reference_images: referenceImages } : null;
     });
-
-    const col = await getTicketsCollection();
-    const referenceImages = await claimFiles(request, fileIds, ticket.ticket_number);
-    if (!referenceImages) {
-      await col.deleteOne({ _id: ticket._id });
+    if (!ticket) {
       return Response.json({ error: 'One or more uploaded files are invalid. Please re-upload.' }, { status: 400 });
     }
-    await col.updateOne({ _id: ticket._id }, { $set: { reference_images: referenceImages } });
-    ticket.reference_images = referenceImages;
 
     after(async () => {
       await saveRawCopy(ticket);
@@ -154,7 +152,7 @@ async function createMultiTicket(request, session, body) {
   try {
     const profile = await getCustomerProfileSnapshot(session, customer.party_id);
     const now = new Date();
-    const ticket = await insertTicketWithNumber({
+    const ticket = await createTicket({
       env: session.env,
       order_source: 'POS',
       format: TICKET_FORMAT_MULTI,
@@ -181,19 +179,19 @@ async function createMultiTicket(request, session, body) {
       cancelled_by: null,
       comments: [],
       history: [historyEntry(session, store, 'ticket_created', { products: items.length })],
+    }, async (draft) => {
+      const claimed = await claimFiles(request, allFileIds, draft.ticket_number);
+      if (!claimed) return null;
+      const byId = new Map(claimed.map((f) => [f.id, f]));
+      return {
+        items: items.map((item, i) => newTicketItem(
+          draft.ticket_number, i + 1, item.specs, item.file_ids.map((id) => byId.get(id)), now,
+        )),
+      };
     });
-
-    const col = await getTicketsCollection();
-    const claimed = await claimFiles(request, allFileIds, ticket.ticket_number);
-    if (!claimed) {
-      await col.deleteOne({ _id: ticket._id });
+    if (!ticket) {
       return Response.json({ error: 'One or more uploaded files are invalid. Please re-upload.' }, { status: 400 });
     }
-    const byId = new Map(claimed.map((f) => [f.id, f]));
-    ticket.items = items.map((item, i) => newTicketItem(
-      ticket.ticket_number, i + 1, item.specs, item.file_ids.map((id) => byId.get(id)), now,
-    ));
-    await col.updateOne({ _id: ticket._id }, { $set: { items: ticket.items } });
 
     after(async () => {
       await saveRawCopy(ticket);
