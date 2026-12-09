@@ -91,6 +91,12 @@ export async function POST(request) {
   } catch (err) {
     console.error('[auth/session]', err?.code ?? 'ERROR', err?.message);
     trackInBackground('failed login', () => recordLoginFailed({ username: normalizedUsername, code: err?.code ?? 'LOGIN_FAILED', ip, userAgent }));
+    if (err?.code === 'UPSTREAM_UNAVAILABLE') {
+      return Response.json(
+        { ok: false, code: err.code, error_description: 'Could not reach OrnaVerse right now. Please try again in a moment.' },
+        { status: 503, headers: { 'Retry-After': '5' } },
+      );
+    }
     const status = err?.code === 'BAD_REQUEST' ? 400 : 401;
     return Response.json({ ok: false, code: err?.code ?? 'LOGIN_FAILED' }, { status });
   }

@@ -130,7 +130,9 @@ export default function LoginForm() {
       await login(data.username, data.password);
       setFailedAttempts(0);
     } catch (err) {
-      if (err?.isPostAuthFailure) {
+      // Only a rejected password counts towards the lockout — OrnaVerse being unreachable, or
+      // signing in but failing to load the stores, is not the operator's mistake.
+      if (err?.isPostAuthFailure || err?.code === 'UPSTREAM_UNAVAILABLE' || err?.code === 'SERVER_ERROR' || err?.status >= 500) {
         toast.error(err.message);
         return;
       }

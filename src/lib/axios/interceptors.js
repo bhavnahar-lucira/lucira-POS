@@ -106,7 +106,11 @@ const normalizeError = (error) => {
     // as a red console.error made the console look broken even when nothing
     // was; reserving console.error for 5xx (a genuine server-side failure)
     // keeps the signal for things actually worth alarm.
-    const log = error.response.status >= 500 ? console.error : console.warn;
+    // Our own proxy's "OrnaVerse unreachable / slow / busy" replies are transient network conditions, not
+    // bugs — warn, so they don't raise Next's error overlay on every connection blip.
+    const transient = ['upstream_unreachable', 'upstream_timeout', 'server_busy', 'client_gone']
+      .includes(error.response.data?.error);
+    const log = error.response.status >= 500 && !transient ? console.error : console.warn;
     log(
       '[normalizeError] RAW error response:',
       error.config?.url,

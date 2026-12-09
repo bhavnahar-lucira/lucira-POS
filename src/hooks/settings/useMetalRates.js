@@ -51,6 +51,10 @@ export function useMetalRates(onlyCodes = null) {
       queryFn:   () => getMetalRate({ karatId, companyId }),
       enabled:   !!companyId,
       staleTime: APP_CONFIG.STALE_TIME.STOCK, // rates can move intraday
+      // A read-only lookup: retry a dropped/slow OrnaVerse connection (502/503/504) twice instead of leaving
+      // the rate blank — the app-wide default never retries 5xx.
+      retry: (failureCount, error) => failureCount < 2 && [502, 503, 504].includes(error?.code),
+      retryDelay: (attempt) => 800 * (attempt + 1),
       select:    (data) => (typeof data?.rate === 'number' ? data.rate : null),
     })),
   });

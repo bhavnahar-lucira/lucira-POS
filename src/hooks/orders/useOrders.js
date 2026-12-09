@@ -7,7 +7,10 @@ import APP_CONFIG from '@/constants/appConfig';
  */
 export function useOrders({ skip = 0 } = {}) {
   const take = APP_CONFIG.PAGINATION.ORDERS_TAKE;
-  const { allOrders, isLoading, isFetching, isError, refetch } = useAllOrders();
+  const { allOrders: documents, isLoading, isFetching, isError, refetch } = useAllOrders();
+  // The Orders tab lists orders only — invoices have their own tab (useAllOrders also returns invoices,
+  // which the dashboard needs).
+  const allOrders = useMemo(() => documents.filter((o) => o.documentType === 'order'), [documents]);
 
   const orders = useMemo(
     () => allOrders.slice(skip, skip + take),

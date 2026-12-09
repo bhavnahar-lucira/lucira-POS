@@ -477,6 +477,8 @@ function ProductDetailScreen() {
                 onRetry={refetchStoreStocks}
                 itemId={activeItem?.item_id}
                 currentStoreSellable={claimablePieces}
+                reference={numericUnitPrice != null ? livePricing : null}
+                referenceLabel={activeStoreName ? `This product · ${activeStoreName}` : 'This product'}
               />
             )}
             

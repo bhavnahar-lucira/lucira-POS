@@ -231,6 +231,40 @@ export function parseCookies(response) {
  * @param {{ username: string, password: string }} params
  * @returns {Promise<{ cookie: string, csrf: string|null, username: string }>}
  */
+// The first connection to OrnaVerse LIVE regularly stalls at the TCP/TLS handshake (confirmed
+// 2026-12-09: UND_ERR_CONNECT_TIMEOUT after ~10s, then 7s, then ~10ms for the rest) — the same stall the
+// Services proxy already retries (api/[...path]/route.js). Login had no timeout or retry, so a stalled
+// connection failed the sign-in and was reported as a wrong password. Each step now gets a time limit
+// and one retry when the connection itself failed (the request never reached OrnaVerse, so retrying
+// the credential POST cannot double-submit anything); anything else is reported as OrnaVerse being
+// unreachable, never as bad credentials.
+const LOGIN_STEP_TIMEOUT_MS = 20_000;
+const RETRYABLE_NETWORK_CODES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET',
+]);
+
+function upstreamUnavailable(cause) {
+  const err = new Error('Could not reach OrnaVerse. Please try again in a moment.');
+  err.code = 'UPSTREAM_UNAVAILABLE';
+  err.cause = cause;
+  return err;
+}
+
+async function loginFetch(url, options) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await fetch(url, { ...options, signal: AbortSignal.timeout(LOGIN_STEP_TIMEOUT_MS) });
+    } catch (err) {
+      const code = err?.cause?.code;
+      const isConnectFailure = RETRYABLE_NETWORK_CODES.has(code);
+      // A timed-out request may have reached OrnaVerse: only connect-level failures are retried.
+      if (attempt === 0 && isConnectFailure) continue;
+      throw upstreamUnavailable(err);
+    }
+  }
+  throw upstreamUnavailable(null);
+}
+
 export async function createOrnaverseSession({ username, password }) {
   if (!username || !password) {
     const err = new Error('Username and password are required.');
@@ -238,14 +272,14 @@ export async function createOrnaverseSession({ username, password }) {
     throw err;
   }
 
-  const loginPage = await fetch(`${UPSTREAM}/Account/Login`, {
+  const loginPage = await loginFetch(`${UPSTREAM}/Account/Login`, {
     method:   'GET',
     cache:    'no-store',
     redirect: 'manual',
   });
   const { pairs: pagePairs, csrf: pageCsrf } = parseCookies(loginPage);
 
-  const response = await fetch(`${UPSTREAM}/Account/Login`, {
+  const response = await loginFetch(`${UPSTREAM}/Account/Login`, {
     method:   'POST',
     headers:  {
       'Content-Type': 'application/json',
@@ -266,11 +300,10 @@ export async function createOrnaverseSession({ username, password }) {
       detail = body?.Error?.Message || body?.Error?.Code || '';
     } catch { /* empty or non-JSON body */ }
 
-    const err = new Error(
-      detail
-        ? `OrnaVerse did not grant a session: ${detail}`
-        : 'OrnaVerse returned no session cookie.'
-    );
+    // A wrong password comes back as {"Error":{"Message":...}}. No message at all (an empty 400, a 5xx,
+    // an HTML error page) means OrnaVerse itself had a problem — not the operator's credentials.
+    if (!detail) throw upstreamUnavailable(new Error(`OrnaVerse login returned HTTP ${response.status} with no session`));
+    const err = new Error(`OrnaVerse did not grant a session: ${detail}`);
     // OrnaVerse's own client treats this code as "prompt for a code"; we can't.
     err.code = /TwoFactor/i.test(detail) ? 'TWO_FACTOR_REQUIRED' : 'LOGIN_FAILED';
     throw err;
@@ -288,7 +321,7 @@ export async function createOrnaverseSession({ username, password }) {
   // WITH the auth cookies attached, gets a fresh pair that's actually valid
   // for the authenticated session — without this, every subsequent
   // Services/*/Print/Render call 400s with no body.
-  const authedPage = await fetch(`${UPSTREAM}/`, {
+  const authedPage = await loginFetch(`${UPSTREAM}/`, {
     method:   'GET',
     headers:  { Cookie: [...merged.values()].join('; ') },
     cache:    'no-store',
@@ -366,7 +399,7 @@ export function touchSessionActivity(session) {
 // admin" rather than surfaced as a login error.
 async function checkIsSuperAdmin({ cookie, csrf }, username) {
   try {
-    const res = await fetch(`${UPSTREAM}/Services/Administration/User/List`, {
+    const res = await loginFetch(`${UPSTREAM}/Services/Administration/User/List`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

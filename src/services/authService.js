@@ -17,7 +17,16 @@ export async function login(username, password) {
     body:    JSON.stringify({ username, password }),
   });
 
-  const data = await response.json().catch(() => ({}));
+  const data = await response.json().catch(() => null);
+
+  // Not our JSON at all (a 404/500 page from the POS server itself, e.g. a dev server that lost its API
+  // routes): that is never a wrong password, so don't say it is.
+  if (!data) {
+    const err = new Error(`The POS server could not process the sign-in (HTTP ${response.status}). Please try again in a moment.`);
+    err.code = 'SERVER_ERROR';
+    err.status = response.status;
+    throw err;
+  }
 
   if (!response.ok || !data?.ok) {
     const err = new Error(

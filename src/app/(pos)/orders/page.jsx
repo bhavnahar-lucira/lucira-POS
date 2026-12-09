@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, useState, useEffect } from 'react';
+import { useRef, useState, useEffect, useMemo } from 'react';
 import { ChevronLeft, ChevronRight, Loader2, Receipt, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { downloadDocumentList } from '@/lib/documentListExport';
@@ -68,10 +68,12 @@ export default function OrdersPage() {
 
   // ── Full dataset (always fetching in background, ready for filtering) ──
   const {
-    allOrders,
+    allOrders: allDocuments,
     isLoading: isAllLoading,
     isFetching: isAllFetching,
   } = useAllOrders();
+  // Orders only — the same documents the Excel download exports. Invoices are listed on the Invoices tab.
+  const allOrders = useMemo(() => allDocuments.filter((o) => o.documentType === 'order'), [allDocuments]);
   const [isExporting, setIsExporting] = useState(false);
   const activeStoreId = useSelector(selectActiveStoreId);
 

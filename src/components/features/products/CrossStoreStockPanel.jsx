@@ -57,6 +57,7 @@ function StockQty({ qty, sellable = null }) {
  */
 export default function CrossStoreStockPanel({
   storeStocks = [], isLoading, isError = false, onRetry, collapsible = true, itemId, currentStoreSellable = null,
+  reference = null, referenceLabel,
 }) {
   const activeStoreId = useSelector(selectActiveStoreId);
   const [selectedStore, setSelectedStore] = useState(null);
@@ -160,6 +161,8 @@ export default function CrossStoreStockPanel({
       itemId={itemId}
       companyId={selectedStore.company_id}
       companyName={selectedStore.companyname}
+      reference={reference}
+      referenceLabel={referenceLabel}
     />
   );
 
