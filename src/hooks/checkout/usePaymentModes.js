@@ -19,12 +19,18 @@ function normalizeMode(entity) {
   };
 }
 
+const normKey = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+const ALLOW = new Set(APP_CONFIG.PAYMENT_MODES.ALLOWLIST.map(normKey));
+const DENY = new Set(APP_CONFIG.PAYMENT_MODES.DENYLIST.map(normKey));
+const listedIn = (set, mode) => set.has(normKey(mode.modeCode)) || set.has(normKey(mode.raw?.mode_name ?? mode.modeName));
+
 function isPosPaymentMode(mode) {
   if (mode.isDisabled) return false;
+  if (listedIn(DENY, mode)) return false;
+  // Explicitly allowed modes show even when OrnaVerse marks them as a settlement-type mode (sub type 2).
+  if (listedIn(ALLOW, mode)) return true;
   if (mode.modeSubType === 2 && mode.modeType !== APP_CONFIG.PAYMENT_MODES.LOYALTY_MODE_TYPE) return false;
-  const { ALLOWLIST, DENYLIST } = APP_CONFIG.PAYMENT_MODES;
-  if (DENYLIST.includes(mode.modeCode)) return false;
-  return mode.onlyForPos === true || ALLOWLIST.includes(mode.modeCode);
+  return mode.onlyForPos === true;
 }
 
 export function usePaymentModes() {

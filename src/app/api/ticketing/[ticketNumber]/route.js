@@ -11,6 +11,7 @@ import { ticketDesigns, g2dEstimates, effectiveStatus, requestedSpecs, isMultiTi
 import { buildMultiAction } from '@/lib/ticketing/multiActions';
 import { buildHoldAction, responseFollowUp } from '@/lib/ticketing/responseActions';
 import { postUpstream } from '@/lib/reports/serverAccess';
+import { verifyAdvanceCredit } from '@/lib/ticketing/advanceCredit';
 import { getWorkflowStatusForTicket } from '@/lib/workflow/workflowOrdersClient';
 
 
@@ -139,7 +140,12 @@ export async function POST(request, { params }) {
           return Response.json({ error: `Today's gold rate for ${input.order.karat} isn't set for this store.` }, { status: 409 });
         }
         let advanceReceipt = null;
-        if (input.order.amount_received) {
+        if (input.order.amount_received && input.order.advance_credit) {
+          // An existing credit (credit note / exchange / buyback) used as the advance — nothing new in OrnaVerse.
+          const res = await verifyAdvanceCredit(session, ticket, input.order.advance_credit, input.order.amount_received);
+          if (res.error) return Response.json({ error: res.error }, { status: res.status });
+          advanceReceipt = res.credit;
+        } else if (input.order.amount_received) {
           // The advance must be a real OrnaVerse advance receipt for this customer and amount.
           let receipt;
           try {

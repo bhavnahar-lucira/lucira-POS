@@ -24,6 +24,13 @@ const isoDate = (message) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, message);
 
 const optionalId = z.preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().int().positive().nullable());
 
+// An existing OrnaVerse credit (credit note / exchange / buyback) used as the ticket's advance instead of
+// booking a new advance receipt. The server re-checks it against OrnaVerse before saving.
+const advanceCreditSchema = z.object({
+  transaction_id: z.coerce.number().int().positive(),
+  document_id:    z.coerce.number().int().positive(),
+}).nullable().default(null);
+
 const advancePaymentSchema = z.object({
   modeId:    z.number().int().positive(),
   modeCode:  text(50).default(''),
@@ -43,6 +50,7 @@ export const confirmOrderSchema = z.object({
   bank_pos_id:            optionalId,
   reference_no:           optionalText(500),
   advance_receipt_id:     optionalId,
+  advance_credit:         advanceCreditSchema,
   payments:               z.array(advancePaymentSchema).max(10).default([]),
   expected_delivery_date: isoDate('Select the expected delivery date'),
   karat:                  text().min(1, 'Select the karat'),
@@ -64,11 +72,11 @@ export const confirmOrderSchema = z.object({
       ctx.addIssue({ code: 'custom', message: 'Payment amounts must equal the amount received', path: ['payments'] });
     }
   }
-  if (!o.advance_receipt_id) ctx.addIssue({ code: 'custom', message: 'The advance receipt was not created', path: ['advance_receipt_id'] });
+  if (!o.advance_receipt_id && !o.advance_credit) ctx.addIssue({ code: 'custom', message: 'The advance receipt was not created', path: ['advance_receipt_id'] });
 }).transform((o) => {
   // Payment details only travel with an advance.
   if (!o.amount_received) {
-    return { ...o, payment_mode_id: null, payment_mode: null, bank_pos_id: null, reference_no: null, advance_receipt_id: null, payments: [] };
+    return { ...o, payment_mode_id: null, payment_mode: null, bank_pos_id: null, reference_no: null, advance_receipt_id: null, advance_credit: null, payments: [] };
   }
   return o;
 });
@@ -119,6 +127,7 @@ const confirmTicketOrderSchema = z.object({
   amount_received:     optionalAmount,
   advance_received_on: z.preprocess((v) => v || null, isoDate('Select the advance received date').nullable()),
   advance_receipt_id:  optionalId,
+  advance_credit:      advanceCreditSchema,
   payments:            z.array(advancePaymentSchema).max(10).default([]),
   remarks:             optionalText(1000),
 }).superRefine((o, ctx) => {
@@ -132,8 +141,8 @@ const confirmTicketOrderSchema = z.object({
   const paid = o.payments.reduce((s, p) => s + p.amount, 0);
   if (!o.payments.length) ctx.addIssue({ code: 'custom', message: 'Select the payment mode', path: ['payments'] });
   else if (Math.abs(paid - o.amount_received) > 0.01) ctx.addIssue({ code: 'custom', message: 'Payment amounts must equal the amount received', path: ['payments'] });
-  if (!o.advance_receipt_id) ctx.addIssue({ code: 'custom', message: 'The advance receipt was not created', path: ['advance_receipt_id'] });
-}).transform((o) => (o.amount_received ? o : { ...o, advance_received_on: null, advance_receipt_id: null, payments: [] }));
+  if (!o.advance_receipt_id && !o.advance_credit) ctx.addIssue({ code: 'custom', message: 'The advance receipt was not created', path: ['advance_receipt_id'] });
+}).transform((o) => (o.amount_received ? o : { ...o, advance_received_on: null, advance_receipt_id: null, advance_credit: null, payments: [] }));
 
 const holdActions = [
   z.object({ action: z.literal('hold'), reason: text(1000).min(3, 'Enter why the ticket is on hold') }),

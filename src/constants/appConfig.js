@@ -158,8 +158,11 @@ const APP_CONFIG = {
   // ── PAYMENT MODES ─────────────────────────────────────────────────────────
   PAYMENT_MODES: {
     LOYALTY_MODE_TYPE: 11,
-    ALLOWLIST: ['Cash', 'Credit Card', 'Debit Card', 'UPI'],
+    // Matched against each mode's code and name, ignoring case, spaces and punctuation
+    // (so "COD-Amazon", "COD - Amazon" and "COD Amazon" are the same entry).
+    ALLOWLIST: ['Cash', 'Credit Card', 'Debit Card', 'UPI', 'District - Zomato'],
     DENYLIST: [
+      'COD-Amazon',
       'Exchange',
       'Return',
       'Old Gold',
@@ -170,7 +173,6 @@ const APP_CONFIG = {
       'Spin the Wheel :-Coin',
       'GoKwik',
       'Razorpay',
-      'District - Zomato',
     ],
   },
 

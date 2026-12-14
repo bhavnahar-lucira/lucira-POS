@@ -28,6 +28,8 @@ export default function AdvanceReceiptLink({ receipt, customerName }) {
 
   if (!receipt) return '—';
   const label = receipt.document_no ?? `#${transactionId}`;
+  // A credit note / exchange / buyback credit used as the advance is not an advance receipt: show its number.
+  if (receipt.kind === 'credit') return `${label}${receipt.document_name ? ` (${receipt.document_name})` : ' (credit)'}`;
   if (!transactionId) return label;
 
   return (

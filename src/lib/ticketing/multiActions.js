@@ -4,6 +4,7 @@ import { TICKET_STATUS, PANEL_STATE, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS, it
 import { ticketDesigns, g2dEstimates, itemView, itemStatus, requestedSpecs, canConfirmOrder, multiTicketStatus } from './normalize';
 import { claimFiles, historyEntry, getTodayGoldRate, commentEntry } from './server';
 import { postUpstream } from '@/lib/reports/serverAccess';
+import { verifyAdvanceCredit } from './advanceCredit';
 
 const fail = (error, status = 409) => ({ error, status });
 
@@ -110,7 +111,22 @@ export async function buildMultiAction({ input, ticket, session, store, request,
     }
 
     let advance = null;
-    if (input.order.amount_received) {
+    if (input.order.amount_received && input.order.advance_credit) {
+      // An existing credit (credit note / exchange / buyback) used as the advance — nothing new in OrnaVerse.
+      const res = await verifyAdvanceCredit(session, ticket, input.order.advance_credit, input.order.amount_received);
+      if (res.error) return fail(res.error, res.status);
+      advance = {
+        ...res.credit,
+        received_on: input.order.advance_received_on,
+        payments: input.order.payments,
+        item_ids: pending.map((i) => i.item_id),
+        created_at: now,
+        created_by: session.username,
+      };
+      if ((ticket.advances ?? []).some((a) => a.transaction_id === advance.transaction_id && a.document_id === advance.document_id)) {
+        return fail('This credit is already used as an advance on this ticket.');
+      }
+    } else if (input.order.amount_received) {
       const { error, receipt } = await verifyAdvanceReceipt(session, ticket, input.order.advance_receipt_id, input.order.amount_received);
       if (error) return error;
       advance = {

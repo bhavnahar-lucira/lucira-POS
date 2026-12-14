@@ -22,6 +22,7 @@ import {
   formatDateTime, formatProfileDate, formatSpec, designFiles, versionText, todayIso,
 } from '@/components/features/ticketing/TicketDetail';
 import AdvanceReceiptLink from '@/components/features/ticketing/AdvanceReceiptLink';
+import TicketCreditAdvance from '@/components/features/ticketing/TicketCreditAdvance';
 import InvoiceReportButton from '@/components/features/checkout/InvoiceReportButton';
 import CheckoutPaymentSection from '@/components/features/checkout/CheckoutPaymentSection';
 import ConfirmDialog from '@/components/shared/ConfirmDialog';
@@ -397,6 +398,8 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
   const [advanceOn, setAdvanceOn] = useState(advanceReceipt?.date ?? todayIso());
   const [advancePayments, setAdvancePayments] = useState(() => advanceReceipt?.payments ?? []);
   const [isCreatingReceipt, setIsCreatingReceipt] = useState(false);
+  // An existing credit note / exchange / buyback credit used as the advance (no new receipt is booked).
+  const [advanceCredit, setAdvanceCredit] = useState(null);
   const setLine = (n, key) => (e) => setLines((all) => all.map((l, i) => (i === n ? { ...l, [key]: e?.target ? e.target.value : e } : l)));
 
   const { options: metalOptions } = useAttributeOptions(APP_CONFIG.ATTRIBUTE_TYPES.METAL_COLOR);
@@ -424,9 +427,20 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
     ]),
     hasAdvance && !advanceOn && 'advance received date',
   ].filter(Boolean);
-  const paymentError = hasAdvance && !receiptLocked
-    ? validatePayments(advancePayments, { amountDue: Number(amountReceived), label: 'the amount received' })
-    : null;
+  const creditPayments = advanceCredit ? [advanceCredit.payment(Number(amountReceived) || 0)] : null;
+  const paymentError = advanceCredit
+    ? (Number(amountReceived) - advanceCredit.balance > 0.01 ? `Only ${formatAmountOrDash(advanceCredit.balance)} is left on ${advanceCredit.documentNo}.` : null)
+    : hasAdvance && !receiptLocked
+      ? validatePayments(advancePayments, { amountDue: Number(amountReceived), label: 'the amount received' })
+      : null;
+  const usedCreditIds = new Set((ticket.advances ?? []).filter((a) => a.kind === 'credit').map((a) => `${a.document_id}:${a.transaction_id}`));
+  const chooseCredit = (credit) => {
+    setAdvanceCredit(credit);
+    if (credit) {
+      setAmountReceived(credit.balance);
+      if (!advanceOn) setAdvanceOn(todayIso());
+    }
+  };
 
   const existingAdvances = useQuery({
     queryKey: ['ticket-unused-advances', ticket.customer_party_id],
@@ -448,6 +462,19 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
   };
 
   const handleSubmit = async () => {
+    if (hasAdvance && advanceCredit) {
+      onSave({
+        order_date: orderDate,
+        items: lines,
+        amount_received: Number(amountReceived),
+        advance_received_on: advanceOn,
+        advance_receipt_id: null,
+        advance_credit: { transaction_id: advanceCredit.id, document_id: advanceCredit.documentId },
+        payments: creditPayments,
+        remarks: remarks.trim() || null,
+      });
+      return;
+    }
     let receiptId = advanceReceiptId;
     if (hasAdvance && !receiptId) {
       if (!receiptHeader.isReady) {
@@ -559,7 +586,17 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
               {advanceReceipt?.documentNo ? `Advance receipt ${advanceReceipt.documentNo}` : 'The advance receipt'} is linked in OrnaVerse — Submit attaches it to this ticket.
             </p>
           )}
-          {!receiptLocked && unusedAdvances.length > 0 && (
+          {!receiptLocked && (
+            <TicketCreditAdvance
+              partyId={ticket.customer_party_id}
+              customerName={ticket.customer_name}
+              enabled={isOpen}
+              usedIds={usedCreditIds}
+              selected={advanceCredit}
+              onSelect={chooseCredit}
+            />
+          )}
+          {!receiptLocked && !advanceCredit && unusedAdvances.length > 0 && (
             <div className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 sm:col-span-2 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
               <p className="font-medium">{ticket.customer_name} already has unused advance receipts. If the advance was already taken, link it here instead of booking it again:</p>
               {unusedAdvances.map((r) => (
@@ -576,7 +613,7 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
           <FormField label="Advance received date" htmlFor="mco-adv-date" required={hasAdvance}>
             <Input id="mco-adv-date" className="h-11" type="date" max={todayIso()} disabled={receiptLocked} value={advanceOn} onChange={(e) => setAdvanceOn(e.target.value)} />
           </FormField>
-          {!receiptLocked && (
+          {!receiptLocked && !advanceCredit && (
             <div className="sm:col-span-2 pt-1">
               <Label className="text-sm font-medium mb-1.5 block">Payment Mode {hasAdvance && <span className="text-destructive">*</span>}</Label>
               <CheckoutPaymentSection
@@ -591,7 +628,9 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
             </div>
           )}
           <p className="text-xs text-muted-foreground sm:col-span-2">
-            One advance receipt covers the whole ticket; at checkout use “Advance Paid” to adjust it against the order.
+            {advanceCredit
+              ? `The advance is ${advanceCredit.label.toLowerCase()} ${advanceCredit.documentNo}; at checkout apply it from the customer's credits.`
+              : 'One advance receipt covers the whole ticket; at checkout use “Advance Paid” to adjust it against the order.'}
           </p>
         </FormSection>
 

@@ -138,6 +138,43 @@ export async function listUnusedAdvanceReceipts(partyId) {
   });
 }
 
+const CREDIT_DOCUMENT_IDS = new Set([
+  APP_CONFIG.DOCUMENT_TYPES.RETURN, APP_CONFIG.DOCUMENT_TYPES.EXCHANGE, APP_CONFIG.DOCUMENT_TYPES.BUYBACK,
+]);
+const CREDIT_LABEL = {
+  [APP_CONFIG.DOCUMENT_TYPES.RETURN]: 'Credit note',
+  [APP_CONFIG.DOCUMENT_TYPES.EXCHANGE]: 'Exchange credit',
+  [APP_CONFIG.DOCUMENT_TYPES.BUYBACK]: 'Buyback credit',
+};
+
+/**
+ * The customer's open credits (credit notes, exchange and buyback credit) with balance left — the ones a
+ * ticket can take as its advance instead of booking a new advance receipt. Each comes with the payment
+ * line the advance records (`payment`), in the shape `toStoredPayment` produces.
+ */
+export async function listOpenCredits(partyId) {
+  if (!partyId) return [];
+  const response = await axiosInstance.post(API.REFUNDS.CUSTOMER_CREDITS, { party_id: partyId });
+  return (response.data?.Entities ?? [])
+    .filter((r) => CREDIT_DOCUMENT_IDS.has(r.document_id) && Number(r.balance_amount) > 0.009)
+    .map((r) => {
+      const label = CREDIT_LABEL[r.document_id] ?? r.document_name ?? 'Credit';
+      const balance = Number(r.balance_amount) || 0;
+      return {
+        id: r.transaction_id,
+        documentId: r.document_id,
+        documentNo: r.document_no,
+        documentDate: r.document_date,
+        label,
+        balance,
+        payment: (amount) => ({
+          modeId: r.mode_id, modeCode: r.mode_code ?? '', modeName: `${label} ${r.document_no}`,
+          amount, bankPosId: null, refNo: r.document_no ?? '',
+        }),
+      };
+    });
+}
+
 /**
  * Reference numbers in `payments` that already appear on one of the customer's open advance receipts —
  * the same UPI/card payment being booked a second time.
