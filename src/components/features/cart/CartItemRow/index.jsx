@@ -10,6 +10,7 @@ import StockStatusBadge from '@/components/shared/StockStatusBadge';
 import CartItemQuantityControl from '@/components/features/cart/CartItemQuantityControl';
 import PriceBreakdown from '@/components/features/products/PriceBreakdown';
 import CrossStoreStockPanel from '@/components/features/products/CrossStoreStockPanel';
+import MakeToOrderToggle from '@/components/features/cart/MakeToOrderToggle';
 import { useStockByStores } from '@/hooks/products/useStockByStores';
 import { selectFreeGiftDiscoveryPromoCode } from '@/store/slices/uiSlice';
 import { cn } from '@/lib/utils';
@@ -26,11 +27,13 @@ import { isShopifyImageUrl, shopifyImageLoader } from '@/lib/shopifyImageLoader'
  *   showPriceBreakdown?: boolean,
  *   showComponentDetails?: boolean,
  *   displayQuantity?: number,
+ *   onToggleMakeToOrder?: (item: object, makeToOrder: boolean) => void,
  * }} props
  */
 export default function CartItemRow({
   item, onUpdateQuantity, onRemove, readOnly = false, priced = null, showPriceBreakdown = false,
   showComponentDetails = false, showStockAcrossStores = false, displayQuantity = item.quantity,
+  onToggleMakeToOrder,
 }) {
   const router = useRouter();
   const [imgError, setImgError] = useState(false);
@@ -72,6 +75,9 @@ export default function CartItemRow({
     : item.hasStock === true ? 'in_stock'
     : item.hasStock === false ? 'out_stock'
     : null;
+
+  const canChooseMakeToOrder = !item.freeGiftPromoCode && !item.customLine && item.fulfillmentItemLineNo == null
+    && (item.makeToOrder || item.hasStock === true || priced?.documentType === 'invoice');
 
   return (
     <div className="flex flex-col gap-3 py-3 border-b border-border last:border-b-0">
@@ -124,7 +130,11 @@ export default function CartItemRow({
               <p className="text-xs text-muted-foreground">{metaParts.join(' • ')}</p>
             )}
 
-            {stockStatus && (
+            {canChooseMakeToOrder ? (
+              <MakeToOrderToggle item={item} onChange={onToggleMakeToOrder} />
+            ) : null}
+
+            {stockStatus && !(canChooseMakeToOrder && item.makeToOrder) && (
               <div>
                 <StockStatusBadge status={stockStatus} size="sm" />
               </div>

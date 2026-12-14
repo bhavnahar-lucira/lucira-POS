@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { AlertTriangle, Ban } from 'lucide-react';
+import { AlertTriangle, Ban, PackageCheck } from 'lucide-react';
 
 import BottomSheet from '@/components/shared/BottomSheet';
 import { sumRealGst } from '@/lib/gst';
@@ -34,6 +34,8 @@ const STATUS_LABELS = {
   paid: 'Paid',
   partial: 'Partially Paid',
   due: 'Payment Due',
+  invoiced: 'Invoiced',
+  part_invoiced: 'Part invoiced',
   cancelled: 'Cancelled',
   draft: 'Draft',
 };
@@ -122,7 +124,7 @@ function OrderContent({ raw, status }) {
       <Row label="Received" value={formatCurrency(raw.receipt_amount)} />
       <Row
         label="Balance Due"
-        value={(raw.balance_amount ?? 0) > 0 ? formatCurrency(raw.balance_amount) : null}
+        value={status !== 'invoiced' && status !== 'part_invoiced' && (raw.balance_amount ?? 0) > 0 ? formatCurrency(raw.balance_amount) : null}
       />
 
       {payments.length > 0 && (
@@ -209,8 +211,10 @@ export default function OrderDetailSheet({ order, isOpen, onClose, readyLines = 
   // without this check the button stayed visible after a successful cancel
   // and clicking it again just failed with "order is already cancelled".
   const isCancelled = order?.status === 'cancelled';
+  const isInvoiced = order?.status === 'invoiced';
+  const isPartInvoiced = order?.status === 'part_invoiced';
   const isCancellable = !!(
-    raw && order?.documentType !== 'invoice' && !isCancelled &&
+    raw && order?.documentType !== 'invoice' && !isCancelled && !isInvoiced && !isPartInvoiced &&
     (raw.balance_amount ?? 0) > 0 && raw.transaction_id
   );
 
@@ -219,7 +223,7 @@ export default function OrderDetailSheet({ order, isOpen, onClose, readyLines = 
   // guard as Cancel. Also excludes cancelled orders — found live (2026-10-05)
   // alongside the Cancel-button bug: a cancelled order still showed "Fulfill
   // from Order", same root cause (no status check).
-  const isFulfillable = !!(raw && order?.documentType !== 'invoice' && !isCancelled && raw.transaction_id);
+  const isFulfillable = !!(raw && order?.documentType !== 'invoice' && !isCancelled && !isInvoiced && raw.transaction_id);
 
   const handleConfirmCancel = async () => {
     if (!raw?.transaction_id) return;
@@ -256,6 +260,20 @@ export default function OrderDetailSheet({ order, isOpen, onClose, readyLines = 
             <div className="rounded-xl border border-border bg-muted/40 p-3 flex items-center gap-2 text-sm text-muted-foreground">
               <Ban size={16} className="shrink-0" aria-hidden="true" />
               This order has been cancelled.
+            </div>
+          )}
+
+          {isInvoiced && (
+            <div className="rounded-xl border border-border bg-muted/40 p-3 flex items-center gap-2 text-sm text-muted-foreground">
+              <PackageCheck size={16} className="shrink-0" aria-hidden="true" />
+              This order has been invoiced. The balance was settled on the invoice.
+            </div>
+          )}
+
+          {isPartInvoiced && (
+            <div className="rounded-xl border border-border bg-muted/40 p-3 flex items-center gap-2 text-sm text-muted-foreground">
+              <PackageCheck size={16} className="shrink-0" aria-hidden="true" />
+              Part of this order has been invoiced. The remaining items are still to be billed.
             </div>
           )}
 

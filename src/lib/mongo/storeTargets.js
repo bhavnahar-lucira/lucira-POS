@@ -1,0 +1,91 @@
+// src/lib/mongo/storeTargets.js
+//
+// Store targets (see constants/storeTargets.js).
+//
+//   storeTargets               OWNED BY lucira-pos-admin — only read here.
+//                              { _id: "<YYYY-MM>|<companyId>", month, companyId, targets: { <metric>: number }, version, ... }
+//   schemeEnrollments_POS      this POS's copy of each store's OrnaVerse scheme enrolments, kept by
+//                              lib/targets/schemeSync.js so the dashboard never reads OrnaVerse.
+//   storeTargetProgress_POS    the last progress the POS worked out per store and month; the admin's
+//                              Targets page reads it, so both apps show the same numbers.
+
+import { getDb } from './client';
+
+const TARGETS = 'storeTargets'; // owned by lucira-pos-admin — never written here
+const SCHEMES = 'schemeEnrollments_POS';
+const PROGRESS = 'storeTargetProgress_POS';
+
+let schemeIndexReady = null;
+async function schemes() {
+  const col = (await getDb()).collection(SCHEMES);
+  schemeIndexReady ??= col.createIndex({ environment: 1, companyId: 1, day: 1 }).catch((err) => {
+    schemeIndexReady = null;
+    console.error('[storeTargets] scheme index', err?.message);
+  });
+  await schemeIndexReady;
+  return col;
+}
+
+/** This store's targets for the month, or null when head office set none. */
+export async function getStoreTargets(month, companyId) {
+  const db = await getDb();
+  const doc = await db.collection(TARGETS).findOne({ _id: `${month}|${companyId}` }, { projection: { targets: 1 } });
+  return doc?.targets ?? null;
+}
+
+/**
+ * Replaces a store's copy of its scheme enrolments with OrnaVerse's current list.
+ * @param {object[]} rows SchemeEnrollment/List entities for this store
+ * @returns {Promise<number>} rows written
+ */
+export async function replaceStoreSchemeEnrollments(env, companyId, rows) {
+  const col = await schemes();
+  const now = new Date();
+  const docs = rows
+    .filter((r) => r?.scheme_enrollment_id != null)
+    .map((r) => ({
+      _id: `${env}|${companyId}|${r.scheme_enrollment_id}`,
+      environment: env,
+      companyId,
+      enrollmentId: r.scheme_enrollment_id,
+      day: r.document_date ? String(r.document_date).slice(0, 10) : null,
+      schemeAmount: Number(r.scheme_amount) || 0,
+      cancelled: r.scheme_status === 0,
+      updatedAt: now,
+    }));
+  if (docs.length) {
+    await col.bulkWrite(
+      docs.map((d) => ({ replaceOne: { filter: { _id: d._id }, replacement: d, upsert: true } })),
+      { ordered: false },
+    );
+  }
+  // Enrolments OrnaVerse no longer lists are dropped, so a deleted one stops counting.
+  await col.deleteMany({ environment: env, companyId, _id: { $nin: docs.map((d) => d._id) } });
+  return docs.length;
+}
+
+/** New (not cancelled) scheme enrolments at a store between two YYYY-MM-DD days, inclusive. */
+export async function sumStoreSchemeEnrollments(env, companyId, firstDay, lastDay) {
+  const col = await schemes();
+  const [row] = await col.aggregate([
+    { $match: { environment: env, companyId, cancelled: false, day: { $gte: firstDay, $lte: lastDay } } },
+    { $group: { _id: null, count: { $sum: 1 }, value: { $sum: '$schemeAmount' } } },
+  ]).toArray();
+  return { count: row?.count ?? 0, value: row?.value ?? 0 };
+}
+
+/** Walk-ins at a store between two YYYY-MM-DD days, inclusive, from the crmVisits_POS copy. */
+export async function countStoreWalkIns(env, companyId, firstDay, lastDay) {
+  const db = await getDb();
+  return db.collection('crmVisits_POS').countDocuments({ environment: env, companyId, day: { $gte: firstDay, $lte: lastDay } });
+}
+
+/** Stores the latest progress for the admin's Targets page. */
+export async function saveTargetProgress({ env, month, companyId, metrics, computedAt }) {
+  const db = await getDb();
+  await db.collection(PROGRESS).updateOne(
+    { _id: `${env}|${month}|${companyId}` },
+    { $set: { environment: env, month, companyId, metrics, computedAt } },
+    { upsert: true },
+  );
+}

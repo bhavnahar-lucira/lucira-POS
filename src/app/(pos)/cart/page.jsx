@@ -24,6 +24,8 @@ export default function CartPage() {
     isEmpty,
     removeItem,
     updateQuantity,
+    setMakeToOrder,
+    fulfillmentOrderId,
     detachCustomer,
   } = useCart();
   
@@ -69,6 +71,7 @@ export default function CartPage() {
                 displayQuantity={row.displayQuantity}
                 onUpdateQuantity={updateQuantity}
                 onRemove={removeItem}
+                onToggleMakeToOrder={fulfillmentOrderId ? undefined : setMakeToOrder}
                 priced={row.priced}
                 // Full breakdown shown on this page only — mini cart drawer omits it.
                 showPriceBreakdown

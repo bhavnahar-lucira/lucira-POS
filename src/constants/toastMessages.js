@@ -30,6 +30,8 @@ const TOAST = {
     PROMO_NO_LONGER_APPLIES: (name) => `"${name}" no longer applies to your cart — removed.`,
     PROMO_FAILED:  'Failed to validate promo code. Please try again.',
     LOADED_FROM_ORDER: (orderNo) => `Loaded ${orderNo} into a new invoice.`,
+    MADE_TO_ORDER: (itemName) => `${itemName} will be booked as Made to Order — the cart is now an order.`,
+    BACK_TO_STOCK: (itemName) => `${itemName} switched back to the stock piece.`,
   },
 
   WALKIN: {

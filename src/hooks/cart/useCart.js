@@ -11,6 +11,7 @@ import {
   selectFulfillmentOrderNo,
   removeItem,
   updateQuantity,
+  setMakeToOrder,
   attachCustomer,
   detachCustomer,
   applyPromo,
@@ -58,6 +59,18 @@ export function useCart() {
       customLineId: item.customLineId ?? null,
       quantity,
     }));
+  };
+
+  const handleSetMakeToOrder = (item, makeToOrder) => {
+    dispatch(setMakeToOrder({
+      itemId:  item.itemId,
+      sizeId:  item.sizeId,
+      styleId: item.styleId,
+      makeToOrder,
+    }));
+    toast.success(makeToOrder
+      ? TOAST.CART.MADE_TO_ORDER(item.itemName ?? 'Item')
+      : TOAST.CART.BACK_TO_STOCK(item.itemName ?? 'Item'));
   };
 
   const handleAttachCustomer = (customer) => {
@@ -119,6 +132,7 @@ export function useCart() {
     fulfillmentOrderNo,
     removeItem: handleRemoveItem,
     updateQuantity: handleUpdateQuantity,
+    setMakeToOrder: handleSetMakeToOrder,
     attachCustomer: handleAttachCustomer,
     detachCustomer: handleDetachCustomer,
     applyPromo: handleApplyPromo,

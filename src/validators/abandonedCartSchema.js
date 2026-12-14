@@ -53,6 +53,7 @@ export const abandonedCartItemSchema = z.object({
   // it by, not just a bare item_id). All three now actually persist.
   productUrl: z.string().nullable().optional(),
   hasStock:   z.boolean().nullable().optional(),
+  makeToOrder: z.boolean().optional(),
   // EXPANDED 2026-09-08 — `attributes` used to be a 3-field
   // { karat, metalColor, weight } object; AddToCartButton.jsx now stores
   // the FULL shared productAttributes.js output here instead (see that

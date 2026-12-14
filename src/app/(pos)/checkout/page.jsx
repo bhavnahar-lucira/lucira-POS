@@ -45,7 +45,7 @@ const { LOYALTY_MODE_TYPE } = APP_CONFIG.PAYMENT_MODES;
 function CheckoutScreen() {
   const router  = useRouter();
   const dispatch = useDispatch();
-  const { items, appliedPromos, isEmpty, clearCartKeepCustomer, removeItem } = useCart();
+  const { items, appliedPromos, isEmpty, clearCartKeepCustomer, removeItem, setMakeToOrder, fulfillmentOrderId } = useCart();
   const { total }          = useCartTotals();
   const { customerId, customerName, customerMobile } = useCustomerSession();
   const activeStoreId      = useSelector(selectActiveStoreId);
@@ -120,6 +120,7 @@ function CheckoutScreen() {
   const terminalAmount = payments
     .filter((p) => !p.nectorPromotion && !p.creditRef)
     .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+  const noTerminalPayment = terminalAmount <= 0;
   const [isConfirmed, setIsConfirmed] = useState(false);
 
   const backGuard = useCallback(() => {
@@ -333,6 +334,7 @@ function CheckoutScreen() {
                   displayQuantity={row.displayQuantity}
                   readOnly
                   onRemove={removeItem}
+                  onToggleMakeToOrder={fulfillmentOrderId || isSubmitting ? undefined : setMakeToOrder}
                   priced={row.priced}
                   showPriceBreakdown
                   showComponentDetails
@@ -394,8 +396,9 @@ function CheckoutScreen() {
 
           {!isPricing && documentType === 'order' && hasDoc && (
             <p className="rounded-lg border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
-              Not in stock at this store — this will be booked as an order and
-              billed when the piece arrives.
+              {items.some((i) => i.makeToOrder)
+                ? 'Made to order on request — this will be booked as an order and billed when the new piece is ready.'
+                : 'Not in stock at this store — this will be booked as an order and billed when the piece arrives.'}
             </p>
           )}
 
@@ -453,19 +456,29 @@ function CheckoutScreen() {
     <ConfirmDialog
       isOpen={isPaymentConfirmOpen}
       onOpenChange={setIsPaymentConfirmOpen}
-      title="Confirm payment on terminal"
+      title={noTerminalPayment
+        ? documentType === 'reserve' ? 'Reserve without advance?'
+          : documentType === 'order' ? 'Place order without advance?'
+          : 'Generate invoice?'
+        : 'Confirm payment on terminal'}
       description={
-        documentType === 'reserve'
+        noTerminalPayment
+          ? documentType === 'invoice'
+            ? 'Nothing is being collected on the payment terminal — the bill is covered by the customer\'s balances. Confirming will generate the invoice.'
+            : `No payment is being collected on the terminal. Confirming will ${documentType === 'reserve' ? 'reserve the stock' : 'place the order'} — cancelling will not save anything.`
+          : documentType === 'reserve'
           ? `Has the advance of ${formatAmount(terminalAmount)} been completed on the payment terminal? Confirming will reserve the stock — declining will not save anything.`
           : documentType === 'order'
           ? `Has the advance of ${formatAmount(terminalAmount)} been completed on the payment terminal? Confirming will place the order — declining will not save anything.`
           : `Has the payment of ${formatAmount(terminalAmount)} been completed on the payment terminal? Confirming will generate the invoice — declining will not save anything.`
       }
-      confirmLabel="Yes, Payment Received"
-      cancelLabel="No, Declined"
+      confirmLabel={noTerminalPayment
+        ? documentType === 'reserve' ? 'Reserve' : documentType === 'order' ? 'Place Order' : 'Generate Invoice'
+        : 'Yes, Payment Received'}
+      cancelLabel={noTerminalPayment ? 'Cancel' : 'No, Declined'}
       confirmVariant="default"
       onConfirm={handlePaymentConfirmed}
-      onCancel={handlePaymentDeclined}
+      onCancel={noTerminalPayment ? undefined : handlePaymentDeclined}
     />
     </>
   );

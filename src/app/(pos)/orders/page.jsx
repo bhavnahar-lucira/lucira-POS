@@ -30,6 +30,8 @@ const STATUS_OPTIONS = [
   { value: 'paid',      label: 'Paid' },
   { value: 'partial',   label: 'Partial' },
   { value: 'due',       label: 'Due' },
+  { value: 'invoiced',  label: 'Invoiced' },
+  { value: 'part_invoiced', label: 'Part invoiced' },
   { value: 'cancelled', label: 'Cancelled' },
   { value: 'draft',     label: 'Draft' },
 ];

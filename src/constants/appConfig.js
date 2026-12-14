@@ -199,10 +199,14 @@ const APP_CONFIG = {
   // document_status: 1 (Posted), balance <= 0                        → PAID
   // document_status: 1 (Posted), balance > 0 && receipt_amount > 0   → PARTIAL
   // document_status: 1 (Posted), balance > 0 && receipt_amount == 0  → DUE
+  // POS order with every item billed (fulfilment Shipped, or on an invoice that used its advance) → INVOICED
+  // POS order with only some items billed                                                         → PART_INVOICED
   ORDER_STATUS: {
     PAID:      'paid',
     PARTIAL:   'partial',
     DUE:       'due',
+    INVOICED:  'invoiced',
+    PART_INVOICED: 'part_invoiced',
     CANCELLED: 'cancelled',
     DRAFT:     'draft',
   },

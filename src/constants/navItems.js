@@ -22,6 +22,7 @@ import {
   Target,
   PhoneCall,
   Workflow,
+  ListChecks,
 } from 'lucide-react';
 
 export const NAV_ITEMS = [
@@ -29,6 +30,7 @@ export const NAV_ITEMS = [
   { label: 'Catalog',      href: '/catalog',      icon: ShoppingBag     },
   { label: 'Cart',         href: '/cart',         icon: ShoppingCart    },
   { label: 'Orders',       href: '/orders',       icon: ClipboardList   },
+  // { label: 'Order Fulfilment', href: '/fulfilment', icon: PackageCheck },
   { label: 'Invoices',     href: '/invoices',     icon: FileText        },
   // { label: 'Reservations', href: '/reservations', icon: Bookmark        },
   { label: 'Transactions', href: '/transactions', icon: ArrowLeftRight  },
@@ -44,6 +46,7 @@ export const NAV_ITEMS = [
   { label: 'Walk-ins',     href: '/walkins',      icon: Footprints      },
   { label: 'Buyers',       href: '/buyers',       icon: UserCheck       },
   { label: 'Non-Buyers',   href: '/non-buyers',   icon: UserX           },
+  { label: 'HQ Follow-ups', href: '/hq-follow-ups', icon: ListChecks, onlyWithHqLists: true },
   { label: 'Voice of Lucira', href: '/voc',     icon: MessageSquareHeart },
   { label: 'Frejun Calls', href: '/frejun',       icon: PhoneCall       },
   { label: 'Reports',      href: '/reports',      icon: BarChart3       },

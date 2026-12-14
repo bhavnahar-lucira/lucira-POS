@@ -1139,7 +1139,7 @@ function AllocationLines({ lines, selectedIdx, onSelect, onRemoveLine, onRemoveA
   );
 }
 
-function NewAllocationForm({ onDone }) {
+function NewAllocationForm({ onDone, prefillOrderItemId = null }) {
   const queryClient = useQueryClient();
   const { companyId, company } = useMyCompany();
   const headerConfig = useOrderHeaderConfig(DOCS.STOCK_ALLOCATION);
@@ -1150,6 +1150,28 @@ function NewAllocationForm({ onDone }) {
   const [allotOpen, setAllotOpen] = useState(false);
   const [narration, setNarration] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isPrefilling, setIsPrefilling] = useState(!!prefillOrderItemId);
+  const prefillStarted = useRef(false);
+
+  useEffect(() => {
+    if (!prefillOrderItemId || prefillStarted.current) return;
+    prefillStarted.current = true;
+    (async () => {
+      try {
+        const row = (await listPosOrderLines()).find((r) => r.transaction_item_id === prefillOrderItemId);
+        if (!row) throw new Error('This order line is no longer open for allocation.');
+        const demand = await buildDemandLines({ rows: [row], source: 'pos' });
+        if (!demand.length) throw new Error('No order lines could be added.');
+        setLines(demand);
+        setSelectedIdx(0);
+        setAllotOpen(true);
+      } catch (err) {
+        toast.error(getErrorMessage(err));
+      } finally {
+        setIsPrefilling(false);
+      }
+    })();
+  }, [prefillOrderItemId]);
 
   const addDemand = async (picked) => {
     const demand = await buildDemandLines({ rows: picked, source });
@@ -1208,7 +1230,7 @@ function NewAllocationForm({ onDone }) {
         <OrderLinePicker key={source} source={source} excludeKeys={new Set(lines.map(orderLineKey))} onAdd={addDemand} onClose={() => setSource(null)} />
       )}
 
-      {lines.length === 0 ? (
+      {isPrefilling ? <InlineLoader className="py-4" label="Loading order line…" /> : lines.length === 0 ? (
         <p className="rounded-xl border border-dashed border-border px-3 py-6 text-center text-sm text-muted-foreground">Add order lines, then select stock for each one.</p>
       ) : (
         <>
@@ -1349,8 +1371,8 @@ function AllocationDetail({ id, onClose }) {
 
 const allocationDocStatus = (r) => (r.document_status === 2 ? 'cancelled' : r.document_status === 1 ? 'posted' : 'draft');
 
-function AllocationTab() {
-  const [view, setView] = useState('list');
+function AllocationTab({ prefillOrderItemId = null }) {
+  const [view, setView] = useState(prefillOrderItemId ? 'new' : 'list');
   const [selectedId, setSelectedId] = useState(null);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -1373,7 +1395,7 @@ function AllocationTab() {
         </Button>
       </div>
       {view === 'new' ? (
-        <div className="rounded-xl border border-border bg-card p-4"><NewAllocationForm onDone={() => setView('list')} /></div>
+        <div className="rounded-xl border border-border bg-card p-4"><NewAllocationForm prefillOrderItemId={prefillOrderItemId} onDone={() => setView('list')} /></div>
       ) : (
         <>
           <ListToolbar filters={STATUS_FILTERS.allocation} value={filter} onChange={setFilter} search={search} onSearch={setSearch} counts={counts} />
@@ -1456,11 +1478,12 @@ function BranchTransferScreen() {
   const searchParams = useSearchParams();
   const requestedTab = searchParams.get('tab');
   const receiveId = Number(searchParams.get('in')) || null;
+  const orderItemId = Number(searchParams.get('order_item')) || null;
   const initialTab = [...TABS.map((t) => t.key), 'approvals'].includes(requestedTab) ? requestedTab : 'send';
-  return <BranchTransferBody key={`${initialTab}-${receiveId ?? ''}`} initialTab={initialTab} receiveId={receiveId} />;
+  return <BranchTransferBody key={`${initialTab}-${receiveId ?? ''}-${orderItemId ?? ''}`} initialTab={initialTab} receiveId={receiveId} orderItemId={orderItemId} />;
 }
 
-function BranchTransferBody({ initialTab, receiveId }) {
+function BranchTransferBody({ initialTab, receiveId, orderItemId }) {
   const [tab, setTab] = useState(initialTab);
   const [sendPrefill, setSendPrefill] = useState(null);
   const { companyId } = useMyCompany();
@@ -1481,7 +1504,7 @@ function BranchTransferBody({ initialTab, receiveId }) {
       {tab === 'approvals' && approvalOn && isApprover && <ApprovalsTab />}
       {tab === 'send' && <SendTab key={sendPrefill?.id ?? 'send'} prefill={sendPrefill} onPrefillDone={() => setSendPrefill(null)} />}
       {tab === 'receive' && <ReceiveTab initialId={receiveId} />}
-      {tab === 'allocation' && <AllocationTab />}
+      {tab === 'allocation' && <AllocationTab prefillOrderItemId={orderItemId} />}
       {tab === 'find' && <FindStockTab />}
       {tab === 'requests' && <StockRequestsTab onCreateTransfer={(r) => { setSendPrefill(r); setTab('send'); }} />}
     </div>

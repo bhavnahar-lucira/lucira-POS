@@ -124,6 +124,7 @@ export const QUERY_KEYS = {
     LIST:            (params)     => ['orders', 'list', params],
     CUSTOMER_ORDERS: (customerId, storeId) => ['orders', 'customer', customerId, storeId],
     DETAIL:          (orderId)    => ['orders', 'detail', orderId],
+    BILLING:         (storeId, version) => ['orders', 'billing', storeId, version],
   },
 
   // ── ORDER FULFILLMENT ("Fulfill from order") ──────────────────────────────

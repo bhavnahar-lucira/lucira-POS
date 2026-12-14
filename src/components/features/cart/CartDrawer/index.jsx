@@ -34,6 +34,8 @@ export default function CartDrawer({ isOpen, onClose }) {
     isEmpty,
     removeItem,
     updateQuantity,
+    setMakeToOrder,
+    fulfillmentOrderId,
     detachCustomer,
   } = useCart();
   const { invoice, order, isLoading: isPricing, error: pricingError } = useCheckoutPricing();
@@ -100,6 +102,7 @@ export default function CartDrawer({ isOpen, onClose }) {
                 displayQuantity={row.displayQuantity}
                 onUpdateQuantity={updateQuantity}
                 onRemove={removeItem}
+                onToggleMakeToOrder={fulfillmentOrderId ? undefined : setMakeToOrder}
                 priced={row.priced}
               />
             ))}

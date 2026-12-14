@@ -15,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { Separator } from '@/components/ui/separator';
 import { Button } from '@/components/ui/button';
 import { NAV_ITEMS, BOTTOM_ITEMS } from '@/constants/navItems';
+import { useHasHqFollowUps } from '@/hooks/hqFollowUps/useHqFollowUps';
 
 // Tailwind's default `lg` breakpoint — the laptop/desktop cut-off above
 // which the sidebar is expanded by default (see uiSlice.sidebarCollapsed).
@@ -117,7 +118,12 @@ export default function Sidebar() {
 
   const toggleRail = () => setCollapsed(!isRail);
 
-  const visibleNavItems = NAV_ITEMS.filter((item) => !item.superAdminOnly || isSuperAdmin);
+  // "HQ Follow-ups" appears only once head office has sent this store a list (or while it's open).
+  const pathname = usePathname();
+  const hasHqLists = useHasHqFollowUps();
+  const visibleNavItems = NAV_ITEMS.filter((item) =>
+    (!item.superAdminOnly || isSuperAdmin)
+    && (!item.onlyWithHqLists || hasHqLists || pathname?.startsWith(item.href)));
 
   return (
     <>

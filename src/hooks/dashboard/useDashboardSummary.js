@@ -63,6 +63,7 @@ export function useDashboardSummary({ jcId = null } = {}) {
     take: DASHBOARD_DOCS_TAKE,
     sort: NEWEST_FIRST,
     fallbackTake: DASHBOARD_FALLBACK_TAKE,
+    withBilling: false,
   });
   const listOpts = { skip: 0, refetchOnWindowFocus: false };
   const { items: returns,   isLoading: returnsLoading,   isError: returnsError,   refetch: refetchReturns }   = useReturns(listOpts);

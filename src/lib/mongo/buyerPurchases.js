@@ -18,6 +18,7 @@
 // own Mongo mirror. Not needed for retargeting, reduces exposure.
 
 import { getDb } from './client';
+import { normalizeMobileKey } from './normalizeMobile';
 import { ACTIVE_ENV } from '@/lib/ornaverse/environment';
 
 const COLLECTION = 'buyerPurchases_POS';
@@ -193,6 +194,71 @@ export async function finishSyncSlot(id, fields) {
 
 export async function readSyncSlot(id) {
   return (await getDb()).collection(SYNC_STATE).findOne({ _id: id });
+}
+
+// A bill saved at checkout can carry documentDate = IST wall-clock time written as UTC (5h30m late)
+// until the OrnaVerse sync rewrites it; such a bill's documentDate sits exactly 5h30m after createdAt.
+// Same rule as lucira-pos-admin's lib/sales.js billTime().
+const BILL_SHIFT_MS = 330 * 60 * 1000;
+const SHIFT_SLACK_MS = 2 * 60 * 1000;
+const billTime = (d) => {
+  const doc = new Date(d.documentDate);
+  const created = d.createdAt ? new Date(d.createdAt) : null;
+  return created && Math.abs(doc - created - BILL_SHIFT_MS) <= SHIFT_SLACK_MS ? created : doc;
+};
+
+/**
+ * Gross sales at a store in [from, to): posted invoices and orders, drafts (0) and cancelled (2) left out —
+ * the same rule as the dashboard's Today's Revenue. For store targets.
+ * @returns {Promise<{ total: number, bills: number }>}
+ */
+export async function sumStoreSales(companyId, from, to) {
+  const db = await getDb();
+  const docs = await db.collection(COLLECTION)
+    .find(
+      {
+        ...environmentMatch(),
+        companyId,
+        documentType: { $in: ['invoice', 'order'] },
+        documentStatus: { $nin: [0, 2] },
+        documentDate: { $gte: from, $lt: new Date(to.getTime() + BILL_SHIFT_MS) },
+      },
+      { projection: { _id: 0, documentDate: 1, createdAt: 1, totalAmount: 1 } },
+    )
+    .toArray();
+  let total = 0;
+  let bills = 0;
+  for (const d of docs) {
+    const at = billTime(d);
+    if (at < from || at >= to) continue;
+    total += Number(d.totalAmount) || 0;
+    bills += 1;
+  }
+  return { total: Math.round(total), bills };
+}
+
+/**
+ * Posted invoices and orders at ANY store since `since`, grouped by 10-digit mobile, oldest first — for
+ * head-office follow-ups ("did the customer buy?").
+ * @returns {Promise<Map<string, { at: Date, amount: number }[]>>}
+ */
+export async function listSalesByMobileSince(since) {
+  const db = await getDb();
+  const docs = await db.collection(COLLECTION)
+    .find(
+      { ...environmentMatch(), documentType: { $in: ['invoice', 'order'] }, documentStatus: { $nin: [0, 2] }, documentDate: { $gte: since } },
+      { projection: { _id: 0, customerMobile: 1, documentDate: 1, createdAt: 1, totalAmount: 1 } },
+    )
+    .toArray();
+  const byKey = new Map();
+  for (const d of docs) {
+    const key = normalizeMobileKey(d.customerMobile);
+    if (!key) continue;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push({ at: billTime(d), amount: Number(d.totalAmount) || 0 });
+  }
+  for (const list of byKey.values()) list.sort((a, b) => a.at - b.at);
+  return byKey;
 }
 
 export async function listStoreSales(companyId) {

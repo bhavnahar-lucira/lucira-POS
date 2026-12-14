@@ -452,6 +452,9 @@ async function buildOrderLineItems({ items, documentId }) {
   return priced;
 }
 
+export const isMakeToOrderRequested = (item) => !!item?.makeToOrder
+  && item.fulfillmentItemLineNo == null && item.freeGiftPromoCode == null && !item.customLine;
+
 /**
  * Prices the basket ONCE, and decides for the WHOLE CART whether it is an
  * Invoice or an Order — never both.
@@ -493,7 +496,11 @@ export async function buildPricedLineItems({ items, activeStoreId, salesPersonId
 
   // ONE network round trip for every distinct item_id in the cart — see
   // fetchStockCandidatesByItemId's header comment.
-  const candidatesByItemId = await fetchStockCandidatesByItemId({ items, activeStoreId });
+  const makeToOrderRequested = items.some(isMakeToOrderRequested)
+    && !items.some((item) => item.fulfillmentItemLineNo != null);
+  const candidatesByItemId = makeToOrderRequested
+    ? new Map()
+    : await fetchStockCandidatesByItemId({ items, activeStoreId });
 
   // The CLAIMING itself stays sequential, in cart order — `claimed` is what
   // stops two cart lines claiming the same piece, and it only works if the
@@ -502,8 +509,9 @@ export async function buildPricedLineItems({ items, activeStoreId, salesPersonId
   // per-item re-fetch when the shared batch came up short for one item (see
   // its own header comment) — a rare path, not the common case.
   const claimsByItem = [];
-  let fullyStocked = true;
+  let fullyStocked = !makeToOrderRequested;
   for (const item of items) {
+    if (makeToOrderRequested) break;
     const claims = await claimStockPieces({ item, activeStoreId, claimed, candidatesByItemId });
     const wanted = item.quantity ?? 1;
     const claimedPieces = claims.reduce((sum, c) => sum + c.piecesClaimed, 0);
@@ -571,8 +579,9 @@ export async function buildPricedLineItems({ items, activeStoreId, salesPersonId
     cursor += qty;
     if (item.freeGiftPromoCode != null) continue;
     if (rows.some((r) => r.is_gift && (r.net_amount ?? 0) <= 0.01)) {
-      throw new Error(
-        `"${item.itemName}" can only be sold from what's currently in stock — reduce the quantity to continue. It can't be booked as a Made-to-Order item.`
+      throw new Error(isMakeToOrderRequested(item)
+        ? `"${item.itemName}" can't be booked as a Made-to-Order item — switch it back to the stock piece to continue.`
+        : `"${item.itemName}" can only be sold from what's currently in stock — reduce the quantity to continue. It can't be booked as a Made-to-Order item.`
       );
     }
   }

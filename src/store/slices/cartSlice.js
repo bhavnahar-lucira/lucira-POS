@@ -177,6 +177,21 @@ const cartSlice = createSlice({
       recalculateTotals(state);
     },
 
+    setMakeToOrder: (state, action) => {
+      const { itemId, sizeId, styleId, makeToOrder } = action.payload;
+      const item = state.items.find(
+        (i) =>
+          i.itemId  === itemId &&
+          i.sizeId  === sizeId &&
+          i.styleId === styleId &&
+          i.freeGiftPromoCode == null &&
+          i.customLineId == null
+      );
+      if (!item || item.fulfillmentItemLineNo != null) return;
+      if (makeToOrder) item.makeToOrder = true;
+      else delete item.makeToOrder;
+    },
+
     attachCustomer: (state, action) => {
       const { customerId, customerName, customerMobile, customerAddress, customerContactMobile } = action.payload;
       const keptContactMobile = state.customerId === customerId ? state.customerContactMobile : null;
@@ -379,6 +394,7 @@ export const {
   addItem,
   removeItem,
   updateQuantity,
+  setMakeToOrder,
   attachCustomer,
   detachCustomer,
   applyPromo,

@@ -5,6 +5,8 @@ import { Badge } from '@/components/ui/badge';
 const CONFIG = {
   settled:   { label: 'Paid',      classes: 'bg-status-in-stock/10 text-status-in-stock ring-1 ring-status-in-stock/20' },
   completed: { label: 'Completed', classes: 'bg-status-in-stock/10 text-status-in-stock ring-1 ring-status-in-stock/20' },
+  invoiced:  { label: 'Invoiced',  classes: 'bg-status-in-stock/10 text-status-in-stock ring-1 ring-status-in-stock/20' },
+  part_invoiced: { label: 'Part invoiced', classes: 'bg-status-made-order/10 text-status-made-order ring-1 ring-status-made-order/20' },
   partial:   { label: 'Partial',   classes: 'bg-status-made-order/10 text-status-made-order ring-1 ring-status-made-order/20' },
   overdue:   { label: 'Due',       classes: 'bg-status-error/10 text-status-error ring-1 ring-status-error/20' },
   pending:   { label: 'Pending',   classes: 'bg-muted text-muted-foreground ring-1 ring-border' },
@@ -14,7 +16,7 @@ const CONFIG = {
 
 // Callers speak slightly different raw vocabularies for the same states.
 export function mapOrderStatus(raw) {
-  return { paid: 'settled', partial: 'partial', due: 'overdue', cancelled: 'cancelled', draft: 'draft' }[raw] ?? 'pending';
+  return { paid: 'settled', partial: 'partial', due: 'overdue', invoiced: 'invoiced', part_invoiced: 'part_invoiced', cancelled: 'cancelled', draft: 'draft' }[raw] ?? 'pending';
 }
 export function mapScheduleStatus(raw) {
   return { paid: 'settled', overdue: 'overdue', upcoming: 'pending' }[raw] ?? 'pending';
