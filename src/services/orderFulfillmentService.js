@@ -118,6 +118,9 @@ export function mapFulfillmentLineToCartItem(line) {
     // close out, and to avoid two open orders on the same style claiming
     // each other's reserved piece.
     fulfillmentItemLineNo: line.item_line_no ?? null,
+    // The order line itself (POS/OrderItems/List row): billed at the order's own rates — its locked gold
+    // rate included — via pricingService.priceOrderLinesForInvoice, as OrnaVerse's invoice does.
+    fulfillmentOrderLine: line.transaction_item_id != null && line.item_components ? line : null,
     // A piece reserved by Stock Allocation: the invoice line must point at the allocation, as OrnaVerse's own bills do.
     fulfillmentRef: line.ref_document_id === APP_CONFIG.DOCUMENT_TYPES.STOCK_ALLOCATION
       ? {

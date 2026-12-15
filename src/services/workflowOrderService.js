@@ -48,6 +48,10 @@ export async function fetchWorkflowStatuses(docNos) {
   return json.statuses ?? {};
 }
 
+export async function fetchWorkflowVersion() {
+  return (await getJson('/api/workflow-orders/version')).version ?? null;
+}
+
 export async function fetchWorkflowOrderByDocument(docNo) {
   const json = await getJson(`/api/workflow-orders/by-document?full=1&document_no=${encodeURIComponent(docNo)}`);
   return json.order ?? null;

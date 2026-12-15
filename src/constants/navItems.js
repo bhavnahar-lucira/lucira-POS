@@ -5,7 +5,7 @@ import {
   Users,
   ClipboardList,
   FileText,
-  FileSpreadsheet,
+  // FileSpreadsheet, (Estimation menu entry commented out below)
   BookOpen,
   ArrowLeftRight,
   Repeat,
@@ -37,7 +37,8 @@ export const NAV_ITEMS = [
   { label: 'Repair',       href: '/repair',       icon: Wrench          },
   { label: 'Transfers',    href: '/transfers',    icon: Repeat          },
   // { label: 'Branch Transfer', href: '/branch-transfer', icon: Truck     },
-  { label: 'Estimation',   href: '/estimation',   icon: FileSpreadsheet },
+  // Estimation module commented out (2026-12-15) — not used much currently; see app/(pos)/estimation/page.jsx.
+  // { label: 'Estimation',   href: '/estimation',   icon: FileSpreadsheet },
   { label: 'Ticketing',    href: '/ticketing',    icon: Ticket          },
   { label: 'Workflow Orders', href: '/workflow-orders', icon: Workflow },
 

@@ -2,12 +2,13 @@
 
 import { useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { useDispatch } from 'react-redux';
+import { useDispatch, useSelector } from 'react-redux';
 import { toast } from 'sonner';
 import { Bookmark, ShoppingCart } from 'lucide-react';
 import { useCustomerSession } from '@/hooks/customer/useCustomerSession';
 import { Button } from '@/components/ui/button';
-import { addItem } from '@/store/slices/cartSlice';
+import { addItem, selectFulfillmentOrderNo } from '@/store/slices/cartSlice';
+import { orderBillingAddBlockedMessage } from '@/lib/checkout/orderBillingLock';
 import { openCart } from '@/store/slices/uiSlice';
 import { resolveImageSrc } from '@/lib/resolveImageSrc';
 import { cn } from '@/lib/utils';
@@ -49,6 +50,7 @@ export default function AddToCartButton({
   const dispatch = useDispatch();
   const router = useRouter();
   const { customerId } = useCustomerSession();
+  const fulfillmentOrderNo = useSelector(selectFulfillmentOrderNo);
   const isReserve = mode === 'reserve';
   const isDisabled = !product || disabled || unitPrice == null;
   const isAddingRef = useRef(false);
@@ -74,6 +76,10 @@ export default function AddToCartButton({
 
   const handleAddToCart = () => {
     if (isDisabled || isAddingRef.current) return;
+    if (fulfillmentOrderNo) {
+      toast.error(orderBillingAddBlockedMessage(fulfillmentOrderNo));
+      return;
+    }
     if (isReserve && !customerId) {
       toast.error('Attach the customer first — the piece is reserved against them.');
       return;

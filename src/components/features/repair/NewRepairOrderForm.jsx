@@ -21,6 +21,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { formatDate, weight } from './repairFormat';
 import CustomerItemPicker from './CustomerItemPicker';
+import RepairPhotoInput from './RepairPhotoInput';
+import { linkRepairPhoto } from '@/services/repairPhotoService';
 
 function errorMessage(err) {
   return err?.response?.data?.Error?.Message ?? err?.serverMessage ?? err?.message ?? 'Repair order save failed.';
@@ -40,6 +42,9 @@ function NewRepairOrderFormBody({ onDone }) {
   const [customerItems, setCustomerItems] = useState([]);
   const [selected, setSelected] = useState({});
   const [narration, setNarration] = useState('');
+  // Required: one photo of the piece as it came in, stored in the POS database against the repair order.
+  const [photo, setPhoto] = useState(null);
+  const [photoUploading, setPhotoUploading] = useState(false);
   const [saved, setSaved] = useState(null);
 
   const soldItems = useRepairableSoldItems(customerId);
@@ -89,7 +94,14 @@ function NewRepairOrderFormBody({ onDone }) {
     });
     const res = await createRepairOrder(entity);
     if (!res?.EntityId) throw new Error('OrnaVerse did not return the new repair order.');
-    return { id: res.EntityId, documentNo: entity.document_no };
+    let photoLinked = true;
+    try {
+      await linkRepairPhoto({ fileId: photo.id, transactionId: res.EntityId, documentNo: entity.document_no });
+    } catch (err) {
+      console.error('[repair] photo link failed', err);
+      photoLinked = false;
+    }
+    return { id: res.EntityId, documentNo: entity.document_no, photoLinked };
   });
 
   const submit = async () => {
@@ -101,10 +113,13 @@ function NewRepairOrderFormBody({ onDone }) {
         return toast.error('Enter the metal weight of each piece.');
       }
     }
+    if (photoUploading) return toast.error('Wait for the photo to finish uploading.');
+    if (!photo) return toast.error('Add a photo of the piece being repaired.');
     try {
       const result = await save.mutateAsync();
       setSaved(result);
       toast.success(`Repair order ${result.documentNo} saved.`);
+      if (!result.photoLinked) toast.error(`The photo could not be attached to ${result.documentNo}. Please tell the tech team.`);
     } catch (err) {
       toast.error(errorMessage(err));
     }
@@ -250,7 +265,12 @@ function NewRepairOrderFormBody({ onDone }) {
         <Textarea id="repair-issue" value={narration} onChange={(e) => setNarration(e.target.value)} maxLength={250} rows={3} placeholder="e.g. prong loose, stone missing, resize to 14" />
       </div>
 
-      <Button className="h-12" disabled={save.isPending || !customerId || (source === REPAIR_TYPE.CUSTOMER_ITEM ? !customerItems.length : !picked.length)} onClick={submit}>
+      <div className="flex flex-col gap-2">
+        <Label>Photo of the piece <span className="text-destructive">*</span></Label>
+        <RepairPhotoInput value={photo} onChange={setPhoto} onUploadingChange={setPhotoUploading} disabled={save.isPending} />
+      </div>
+
+      <Button className="h-12" disabled={save.isPending || photoUploading || !photo || !customerId || (source === REPAIR_TYPE.CUSTOMER_ITEM ? !customerItems.length : !picked.length)} onClick={submit}>
         {save.isPending ? 'Saving…' : 'Save Repair Order'}
       </Button>
     </div>

@@ -300,6 +300,43 @@ export function scalePricedRowToQuantity(priced, targetPieces) {
  * @param {number} documentId — the document type being raised.
  * @returns {Promise<object[]>} priced rows, ready to become line_items.
  */
+/**
+ * Prices order lines being billed ("Bill now" on an order ready to invoice) exactly as OrnaVerse's own
+ * Invoice → POS Order button does — captured from its client 2026-12-15: the order's OWN lines
+ * (POS/OrderItems/List rows, which already name the reserved stock piece) go to SetSalesItems with
+ * calculate_rates: false and is_gold_lock set when the order locked its gold rate. The piece's actual
+ * weights are used, but the rates stay the order's: PN1-RPO-11-26-00013 bills GOLD at its locked
+ * ₹7,586/g (₹53,591.41 sub total, as OrnaVerse's invoice), not today's rate.
+ * Each priced row is tagged with the order line it bills, as OrnaVerse does.
+ */
+export async function priceOrderLinesForInvoice(orderRows) {
+  if (!orderRows?.length) return [];
+  const response = await axiosInstance.post(API.HELPERS.SET_SALES_ITEMS, {
+    selected_products: orderRows,
+    generate_line_no:  false,
+    generate_lot_no:   false,
+    document_date:     new Date().toDateString(),
+    exchange_rate:     1,
+    is_tax_applicable: true,
+    calculate_rates:   false,
+    is_gold_lock:      orderRows.some((r) => r.is_gold_lock === true),
+    document_id:       APP_CONFIG.DOCUMENT_TYPES.POS_INVOICE,
+  });
+  const rows = response.data?.Entities ?? [];
+  // The priced line still carries the ORDER's discounts (line, components, making). OrnaVerse clears them
+  // (its resetPromotionDiscounts) before re-applying the order's offers — kept, they doubled the discount
+  // (₹16,465 old + ₹11,040.25 again on PN1-RPO-11-26-00013). Cleared, the offers give its ₹13,377.75.
+  return rows.map((row, i) => ({
+    ...row,
+    discount: 0,
+    item_components: (row.item_components ?? []).map((c) => ({ ...c, discount: 0 })),
+    item_operations: (row.item_operations ?? []).map((o) => ({ ...o, discount: 0 })),
+    order_transaction_id:      orderRows[i]?.transaction_id ?? null,
+    order_transaction_item_id: orderRows[i]?.transaction_item_id ?? null,
+    order_document_id:         orderRows[i]?.document_id ?? null,
+  }));
+}
+
 export async function priceStockPiecesForSale(stockRows, documentId) {
   if (!stockRows?.length) return [];
 

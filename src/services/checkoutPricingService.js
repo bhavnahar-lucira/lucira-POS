@@ -42,7 +42,7 @@
 import { getStockPieces } from '@/services/inventoryService';
 import { createLimiter } from '@/lib/mapWithConcurrency';
 import { getItemDetail, getDesignVariants } from '@/services/itemService';
-import { priceStockPiecesForSale, calculateItemRates, findRealBomComponents, scalePricedRowToQuantity } from '@/services/pricingService';
+import { priceStockPiecesForSale, priceOrderLinesForInvoice, calculateItemRates, findRealBomComponents, scalePricedRowToQuantity } from '@/services/pricingService';
 import { applyPromotions } from '@/services/promotionService';
 import { sumRealGst } from '@/lib/gst';
 import APP_CONFIG from '@/constants/appConfig';
@@ -538,10 +538,21 @@ export async function buildPricedLineItems({ items, activeStoreId, salesPersonId
     // smaller share CLIENT-SIDE (below) is the only way to stay inside the
     // SAME pricing bracket the row was actually costed under.
     const stockRows = claims.map((c) => c.row);
-    const pricedFullRows = await priceStockPiecesForSale(stockRows, APP_CONFIG.DOCUMENT_TYPES.POS_INVOICE);
-    if (pricedFullRows.length !== stockRows.length) {
+    // Order lines being billed keep the order's own rates (its locked gold rate) — priced from the order
+    // line, as OrnaVerse's invoice does; every other line (e.g. a free gift) is priced from its stock piece.
+    const claimItems = claimsByItem.flatMap((itemClaims, i) => itemClaims.map(() => items[i]));
+    const orderIdx = claimItems.map((item, i) => (item.fulfillmentOrderLine ? i : -1)).filter((i) => i >= 0);
+    const stockIdx = claimItems.map((item, i) => (item.fulfillmentOrderLine ? -1 : i)).filter((i) => i >= 0);
+    const [pricedOrderRows, pricedStockRows] = await Promise.all([
+      priceOrderLinesForInvoice(orderIdx.map((i) => claimItems[i].fulfillmentOrderLine)),
+      priceStockPiecesForSale(stockIdx.map((i) => stockRows[i]), APP_CONFIG.DOCUMENT_TYPES.POS_INVOICE),
+    ]);
+    if (pricedOrderRows.length !== orderIdx.length || pricedStockRows.length !== stockIdx.length) {
       throw new Error('Live pricing failed — the server priced a different number of items than were sent.');
     }
+    const pricedFullRows = new Array(stockRows.length);
+    orderIdx.forEach((idx, n) => { pricedFullRows[idx] = pricedOrderRows[n]; });
+    stockIdx.forEach((idx, n) => { pricedFullRows[idx] = pricedStockRows[n]; });
     // A no-op for every normal claim (piecesClaimed already equals the row's
     // own full pieces) — only a PARTIAL bulk claim actually scales here.
     const refs = claimsByItem.flatMap((itemClaims, i) => itemClaims.map(() => items[i].fulfillmentRef ?? null));

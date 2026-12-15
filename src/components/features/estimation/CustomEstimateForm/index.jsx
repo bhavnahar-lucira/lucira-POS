@@ -31,7 +31,8 @@ import {
 } from '@/components/ui/select';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { selectActiveStoreId } from '@/store/slices/storeSlice';
-import { addItem, selectCartCustomerId, selectCartCustomerName, selectCartCustomerMobile } from '@/store/slices/cartSlice';
+import { addItem, selectCartCustomerId, selectCartCustomerName, selectCartCustomerMobile, selectFulfillmentOrderNo } from '@/store/slices/cartSlice';
+import { orderBillingAddBlockedMessage } from '@/lib/checkout/orderBillingLock';
 import { selectAuthUser } from '@/store/slices/authSlice';
 import APP_CONFIG from '@/constants/appConfig';
 import { formatAmountOrDash as formatINR } from '@/lib/priceUtils';
@@ -134,6 +135,7 @@ export default function CustomEstimateForm({ onDone, ticket = null }) {
   const customerId     = useSelector(selectCartCustomerId);
   const customerName   = useSelector(selectCartCustomerName);
   const customerMobile = useSelector(selectCartCustomerMobile);
+  const fulfillmentOrderNo = useSelector(selectFulfillmentOrderNo);
   const authUser       = useSelector(selectAuthUser);
   const dispatch       = useDispatch();
 
@@ -512,6 +514,7 @@ export default function CustomEstimateForm({ onDone, ticket = null }) {
 
   // The estimate goes through the normal cart and checkout (offers, advance, sales person, payment) as one MTO line.
   const handleProceedToCheckout = () => {
+    if (fulfillmentOrderNo) return toast.error(orderBillingAddBlockedMessage(fulfillmentOrderNo));
     if (!selectedItem || !baseRow) return toast.error('Select a custom estimate item first.');
     if (!(weightNum > 0)) return toast.error('Enter the metal weight.');
     const chosenSize = sizes.find((s) => s.item_size_id === Number(sizeId));

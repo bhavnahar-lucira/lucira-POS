@@ -3,6 +3,7 @@
 // mapped to the POS workflow-orders API shape.
 import { getWebsiteDb } from '@/lib/mongo/websiteClient';
 import { getTicketsCollection } from '@/lib/ticketing/ticketStore';
+import { workflowSubStage, SUB_STAGE_PROJECTION } from './subStage';
 
 const COLLECTION = 'order_workflows';
 const MAX_LIMIT = 250;
@@ -53,6 +54,7 @@ function toApiOrder(d, ticketDocs = new Map()) {
     channel: d.channel ?? null,
     source_name: d.sourceName || null,
     current_step: d.currentStep ?? null,
+    sub_stage: workflowSubStage(d),
     status: d.status ?? null,
     priority: d.priority ?? 'normal',
     assigned_to: d.assignedTo || null,
@@ -159,6 +161,21 @@ function buildFilter(params, { ignoreStep = false } = {}) {
   return and.length ? { $and: and } : {};
 }
 
+/**
+ * A cheap fingerprint of the workflow orders these params can see (latest change + count): the POS polls it
+ * every few seconds and reloads its workflow views only when it changes.
+ */
+export async function getWorkflowVersion(params = {}) {
+  const col = (await getWebsiteDb()).collection(COLLECTION);
+  const filter = buildFilter({ store_codes: params.store_codes });
+  const [latest, total] = await Promise.all([
+    col.findOne(filter, { sort: { updatedAt: -1 }, projection: { updatedAt: 1 } }),
+    col.countDocuments(filter),
+  ]);
+  const at = latest?.updatedAt ? new Date(latest.updatedAt).getTime() : 0;
+  return `${at}:${total}`;
+}
+
 export async function getWorkflowOrders(params = {}) {
   const limit = Math.min(Math.max(Number(params.limit) || 50, 1), MAX_LIMIT);
   const offset = Math.max(Number(params.offset) || 0, 0);
@@ -260,9 +277,10 @@ async function findBoundWorkflows(docNos, env, projection) {
 
 /** Current stage per OrnaVerse order no. — { [documentNo]: { order_number, current_step, status, updated_at } }. */
 export async function getWorkflowStatusesByDocumentNos(docNos, { env } = {}) {
-  const bound = await findBoundWorkflows(docNos, env, { currentStep: 1, status: 1 });
+  const bound = await findBoundWorkflows(docNos, env, SUB_STAGE_PROJECTION);
   return Object.fromEntries([...bound].map(([no, d]) => [no, {
     order_number: d.orderNumber ?? null, current_step: d.currentStep ?? null, status: d.status ?? null, updated_at: d.updatedAt ?? null,
+    sub_stage: workflowSubStage(d),
   }]));
 }
 

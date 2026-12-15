@@ -30,6 +30,8 @@ const initialState = {
   // from this is unverified — see API.ORDER_FULFILLMENT.
   fulfillmentOrderId:  null,
   fulfillmentOrderNo:  null,
+  // The source order's jewelry consultant — the invoice's default (still changeable at checkout).
+  fulfillmentSalesPersonId: null,
   pendingOrderPromoCodes: [], // the source order's offers, re-applied at checkout (useCarryOverOrderPromos)
 };
 
@@ -64,6 +66,8 @@ const cartSlice = createSlice({
 
     addItem: (state, action) => {
       const incoming = action.payload;
+      // Billing an order bills exactly the order's pieces; callers warn the operator (see orderBillingLock.js).
+      if (state.fulfillmentOrderId) return;
       // Reported directly (2026-10-12, a React "duplicate key" warning
       // pointed straight at it): without excluding a free-gift line here,
       // adding the SAME item a promo is currently handing out for free
@@ -209,6 +213,7 @@ const cartSlice = createSlice({
         state.total              = 0;
         state.fulfillmentOrderId = null;
         state.fulfillmentOrderNo = null;
+        state.fulfillmentSalesPersonId = null;
       }
       state.customerId      = customerId;
       state.customerName    = customerName;
@@ -240,11 +245,12 @@ const cartSlice = createSlice({
     // the exact same pipeline as any other line — see usePromoValidation.js
     // for where this gets resolved.
     applyPromo: (state, action) => {
-      const { promoCode, promoDetails, overrideAmount, freeGiftItem } = action.payload;
+      const { promoCode, promoDetails, overrideAmount, freeGiftItem, fromOrder = false } = action.payload;
       const alreadyApplied = state.appliedPromos.some((p) => p.promoCode === promoCode);
       if (alreadyApplied) return;
 
-      state.appliedPromos.push({ promoCode, promoDetails, overrideAmount: overrideAmount ?? null, discountAmount: 0 });
+      // fromOrder: an offer the source order was booked with, carried onto its invoice and fixed there.
+      state.appliedPromos.push({ promoCode, promoDetails, overrideAmount: overrideAmount ?? null, discountAmount: 0, fromOrder });
 
       if (freeGiftItem && !state.items.some(
         (i) => i.itemId === freeGiftItem.itemId && i.freeGiftPromoCode === promoCode
@@ -328,12 +334,13 @@ const cartSlice = createSlice({
     // useCreateInvoice can reference the source order. unitPrice here is a display
     // estimate only; buildPricedLineItems re-prices against today's rates at submission.
     hydrateFromOrder: (state, action) => {
-      const { items, customerId, customerName, customerMobile, fulfillmentOrderId, fulfillmentOrderNo, promoCodes } = action.payload;
+      const { items, customerId, customerName, customerMobile, fulfillmentOrderId, fulfillmentOrderNo, promoCodes, salesPersonId } = action.payload;
       const next = {
         ...initialState,
         items,
         customerId, customerName, customerMobile,
         fulfillmentOrderId, fulfillmentOrderNo,
+        fulfillmentSalesPersonId: salesPersonId ?? null,
         pendingOrderPromoCodes: promoCodes ?? [],
       };
       recalculateTotals(next);
@@ -424,5 +431,6 @@ export const selectAppliedPromos      = (state) => state.cart.appliedPromos;
 export const selectIsCartEmpty        = (state) => state.cart.items.length === 0;
 export const selectFulfillmentOrderId = (state) => state.cart.fulfillmentOrderId;
 export const selectFulfillmentOrderNo = (state) => state.cart.fulfillmentOrderNo;
+export const selectFulfillmentSalesPersonId = (state) => state.cart.fulfillmentSalesPersonId ?? null;
 
 export default cartSlice.reducer;

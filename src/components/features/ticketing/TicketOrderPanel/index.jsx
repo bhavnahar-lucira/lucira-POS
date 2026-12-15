@@ -21,8 +21,9 @@ import { createEstimationTempVoucher } from '@/services/customEstimateService';
 import { buildOrderFromFinal } from '@/lib/ticketing/orderFromFinal';
 import { ensureDesignItem } from '@/lib/ticketing/designItem';
 import {
-  addItem, attachCustomer, detachCustomer, removeItem, selectCartCustomerId, selectCartItems,
+  addItem, attachCustomer, detachCustomer, removeItem, selectCartCustomerId, selectCartItems, selectFulfillmentOrderNo,
 } from '@/store/slices/cartSlice';
+import { orderBillingAddBlockedMessage } from '@/lib/checkout/orderBillingLock';
 import { resolveImageSrc } from '@/lib/resolveImageSrc';
 import { normalizeCustomer, isMaskedValue } from '@/lib/normalizers/customer';
 import { retrieveCustomer } from '@/services/customerService';
@@ -129,10 +130,16 @@ export function useTicketCartHandoff(ticket, lookups) {
   const dispatch = useDispatch();
   const cartCustomerId = useSelector(selectCartCustomerId);
   const cartItems = useSelector(selectCartItems);
+  const fulfillmentOrderNo = useSelector(selectFulfillmentOrderNo);
   const [isAttaching, setIsAttaching] = useState(false);
   const [isPreparing, setIsPreparing] = useState(false);
 
   const sendToCart = async (products) => {
+    // Same customer's cart is billing an order: it isn't detached below, so the ticket's lines couldn't be added.
+    if (fulfillmentOrderNo && cartCustomerId === ticket.customer_party_id) {
+      toast.error(orderBillingAddBlockedMessage(fulfillmentOrderNo));
+      return;
+    }
     const lines = [];
     setIsPreparing(true);
     try {

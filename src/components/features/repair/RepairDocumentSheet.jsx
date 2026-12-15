@@ -13,6 +13,7 @@ import {
 } from '@/hooks/repair/useRepairs';
 import { DOCUMENT_STATUS, REPAIR_LOCATION_TYPE } from '@/services/repairService';
 import AuthorizeDialog from './AuthorizeDialog';
+import RepairPhotos from './RepairPhotos';
 import {
   documentStatus, formatDateTime, formatINR, toneClass, weight, locationLabel, repairTypeLabel,
 } from './repairFormat';
@@ -115,6 +116,8 @@ export default function RepairDocumentSheet({ kind, id, billedInvoiceNo, onClose
                 {kind === 'invoices' && <Fact label="Jewelry consultant" value={doc.employee_name} />}
                 <Fact label="Issue / note" value={doc.narration} />
               </div>
+
+              {kind === 'orders' && <RepairPhotos transactionId={id} />}
 
               <div className="rounded-xl border border-border px-4 py-2">
                 <p className="py-1.5 text-xs font-semibold tracking-wide text-muted-foreground uppercase">Timeline</p>

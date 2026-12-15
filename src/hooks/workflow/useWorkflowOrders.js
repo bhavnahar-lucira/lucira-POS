@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchWorkflowOrders } from '@/services/workflowOrderService';
 import { QUERY_KEYS } from '@/constants/queryKeys';
+import { useWorkflowLiveRefresh } from './useWorkflowLiveRefresh';
 
 export function useWorkflowOrders(params = {}, { enabled = true } = {}) {
   const {
@@ -36,6 +37,7 @@ export function useWorkflowOrders(params = {}, { enabled = true } = {}) {
     offset,
   };
 
+  useWorkflowLiveRefresh(enabled);
   const queryResult = useQuery({
     queryKey: QUERY_KEYS.WORKFLOW_ORDERS.LIST(queryParams),
     queryFn: () => fetchWorkflowOrders(queryParams),

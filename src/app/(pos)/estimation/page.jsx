@@ -1,5 +1,22 @@
 'use client';
 
+// ESTIMATION MODULE — COMMENTED OUT (2026-12-15): not used much at the stores right now.
+// The menu entry is commented out in constants/navItems.js, and this route only sends anyone who opens
+// /estimation directly back to the dashboard. To bring it back: restore the original page kept below
+// and uncomment the Estimation entry in navItems.js. CustomEstimateForm and customEstimateService are
+// left untouched — Ticketing still uses customEstimateService.
+
+import { useEffect } from 'react';
+import { useRouter } from 'next/navigation';
+
+export default function EstimationPage() {
+  const router = useRouter();
+  useEffect(() => { router.replace('/dashboard'); }, [router]);
+  return null;
+}
+
+/* ── Original Estimation page (kept for re-enabling) ─────────────────────────────
+
 import { Suspense, useEffect } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useDispatch, useSelector } from 'react-redux';
@@ -71,3 +88,5 @@ export default function EstimationPage() {
     </Suspense>
   );
 }
+
+──────────────────────────────────────────────────────────────────────────────── */

@@ -4,6 +4,7 @@ import { Calendar, Package, User } from 'lucide-react';
 import ListItemCard from '@/components/shared/ListItemCard';
 import WorkflowStageBadge from '@/components/features/workflow/WorkflowStageBadge';
 import WorkflowStatusBadge from '@/components/features/workflow/WorkflowStatusBadge';
+import WorkflowSubStage from '@/components/features/workflow/WorkflowSubStage';
 import { WORKFLOW_STAGES, getStageMeta, workflowSourceLabel } from '@/lib/workflow/workflowConstants';
 import { formatAmountOrDash } from '@/lib/priceUtils';
 import { formatDateSlashed } from '@/lib/dateUtils';
@@ -74,6 +75,7 @@ export default function WorkflowOrderListItem({ order, onSelect }) {
 
       <div className="flex flex-col gap-1.5 pt-1">
         <WorkflowStageBadge stageKey={order.current_step} className="max-w-full" />
+        <WorkflowSubStage subStage={order.sub_stage} />
         <StageProgress stageKey={order.current_step} />
       </div>
     </ListItemCard>

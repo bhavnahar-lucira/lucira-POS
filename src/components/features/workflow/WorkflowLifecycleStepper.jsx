@@ -5,6 +5,7 @@ import { Check, ChevronDown } from 'lucide-react';
 import { WORKFLOW_STAGES, getStageMeta } from '@/lib/workflow/workflowConstants';
 import { formatDateTime } from '@/lib/dateUtils';
 import { cn } from '@/lib/utils';
+import WorkflowSubStage from './WorkflowSubStage';
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
 
@@ -91,6 +92,12 @@ export default function WorkflowLifecycleStepper({ order }) {
                     {isCurrent && <span className="ml-2 text-xs font-medium text-primary">{isStopped ? 'Stopped' : 'Current'}</span>}
                   </span>
                   <span className="block text-xs text-muted-foreground">{stage.description}</span>
+                  {isCurrent && !isStopped && order.sub_stage && (
+                    <span className="mt-1 flex items-center gap-1.5 rounded-md bg-primary/5 px-2 py-1">
+                      <span className="text-[10px] font-semibold uppercase tracking-wide text-primary">Now</span>
+                      <WorkflowSubStage subStage={order.sub_stage} />
+                    </span>
+                  )}
                 </span>
                 {expandable && (
                   <ChevronDown size={16} aria-hidden="true" className={cn('shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-180')} />

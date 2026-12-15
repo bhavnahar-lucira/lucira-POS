@@ -47,6 +47,7 @@ export default function FulfillOrderAction({ raw, autoCheck = false }) {
   const isLoading = isLoadingReady || isLoadingAll;
 
   const doLoad = () => {
+    const lines = raw.line_items ?? [];
     cart.loadFromOrder({
       order: {
         partyId:       raw.party_id,
@@ -55,6 +56,9 @@ export default function FulfillOrderAction({ raw, autoCheck = false }) {
         transactionId: raw.transaction_id,
         documentNo:    raw.document_no,
         promoCodes:    [...new Set((raw.promotion_details ?? []).map((p) => p.promotion_code).filter(Boolean))],
+        // The consultant the order was booked by — the invoice's default, as staff asked.
+        salesPersonId: raw.sales_person_id ?? raw.employee_id
+          ?? lines.find((l) => l.sales_person_id)?.sales_person_id ?? null,
       },
       lines: thisOrderReady,
     });

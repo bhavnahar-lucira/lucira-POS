@@ -100,8 +100,10 @@ export default function CartDrawer({ isOpen, onClose }) {
                 key={row.key}
                 item={row.item}
                 displayQuantity={row.displayQuantity}
+                // Billing an order: its pieces are fixed (remove the customer to start a different sale).
+                readOnly={!!fulfillmentOrderId}
                 onUpdateQuantity={updateQuantity}
-                onRemove={removeItem}
+                onRemove={fulfillmentOrderId ? undefined : removeItem}
                 onToggleMakeToOrder={fulfillmentOrderId ? undefined : setMakeToOrder}
                 priced={row.priced}
               />

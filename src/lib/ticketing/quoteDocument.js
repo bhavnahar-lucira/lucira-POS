@@ -77,7 +77,7 @@ const pct = (p) => `${num(p)}%`;
 const fixed = (v, d = 3) => (v === '' || v == null ? '' : num(v).toFixed(d));
 
 /** The full printable HTML document. */
-export function buildQuoteHtml({ q, result, productId, category, imageUrl, dateLabel, customer = '', consultant = '', store = '' }) {
+export function buildQuoteHtml({ q, result, productId, category, size = '', imageUrl, dateLabel, customer = '', consultant = '', store = '' }) {
   const band = (left, right) => `<tr class="band"><td colspan="5">${left}</td><td colspan="2" class="band-r">${right}</td></tr>`;
   const head = (cells) => `<tr class="colhead">${cells.map((c) => `<td>${c}</td>`).join('')}<td>Offer</td><td>After Offer</td></tr>`;
   const disc = (gross, p, net) => `<td class="num">${gross ? pct(p) : ''}</td><td class="num b">${gross ? amt(net) : ''}</td>`;
@@ -100,7 +100,8 @@ export function buildQuoteHtml({ q, result, productId, category, imageUrl, dateL
     : '<tr><td class="muted" colspan="7">No gemstones</td></tr>';
 
   const savings = Math.round(result.total - result.netTotal);
-  const info = [['Customer', customer], ['Jewelry Consultant', consultant], ['Store', store]].filter(([, v]) => v);
+  // Size only for products that have one (rings, bangles, bracelets…).
+  const info = [['Size', size], ['Customer', customer], ['Jewelry Consultant', consultant], ['Store', store]].filter(([, v]) => v);
   const title = ['Lucira Quote', productId, customer].filter(Boolean).join(' - ');
 
   return `<!doctype html>

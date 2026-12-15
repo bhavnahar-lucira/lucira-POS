@@ -5,6 +5,7 @@ import ListItemCard from '@/components/shared/ListItemCard';
 import PaymentStatusBadge, { mapOrderStatus } from '@/components/shared/PaymentStatusBadge';
 import { formatDateSlashed } from '@/lib/dateUtils';
 import WorkflowStageBadge from '@/components/features/workflow/WorkflowStageBadge';
+import WorkflowSubStage from '@/components/features/workflow/WorkflowSubStage';
 
 /**
  * @param {{
@@ -63,6 +64,7 @@ export default function OrderListItem({ order, onSelect, readyLines = null, work
           <Workflow size={13} className="shrink-0 text-muted-foreground/70" aria-hidden="true" />
           <span className="shrink-0">Order status</span>
           <WorkflowStageBadge stageKey={workflow.current_step} />
+          <WorkflowSubStage subStage={workflow.sub_stage} />
         </div>
       )}
 

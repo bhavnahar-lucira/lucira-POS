@@ -28,15 +28,19 @@ export function usePromoValidation({ invoice, order }) {
       const promoCode = typeof input === 'string' ? input : input.promoCode;
       const overrideAmount = typeof input === 'string' ? null : (input.overrideAmount ?? null);
       const manualEntry = typeof input === 'string' ? false : !!input.manualEntry;
+      // An offer the source order was booked with. OrnaVerse's own invoice keeps an order's offers even once
+      // they have ended (e.g. a Black Friday offer on an order billed after Black Friday), so these are looked
+      // up among every promotion, not only today's active ones.
+      const fromOrder = typeof input === 'string' ? false : !!input.fromOrder;
 
       const response = await listPromotions();
       const entities = response?.data?.Entities ?? [];
-      const active   = entities.filter(isPromotionActive);
-      const promotion = active.find(
+      const candidates = fromOrder ? entities : entities.filter(isPromotionActive);
+      const promotion = candidates.find(
         (p) => p.promotion_code?.toUpperCase() === promoCode.toUpperCase()
       ) ?? null;
 
-      if (!promotion) return { status: 'invalid' };
+      if (!promotion) return { status: 'invalid', fromOrder };
 
       // code_required mirrors OrnaVerse's own split: a code_required:false
       // promotion is an "automatic" offer, surfaced only through Available
@@ -66,7 +70,7 @@ export function usePromoValidation({ invoice, order }) {
         const alreadyGifted = items.some(
           (i) => i.itemId === promotion.free_item_id && i.freeGiftPromoCode === promotion.promotion_code
         );
-        if (alreadyGifted) return { status: 'eligible', promotion, overrideAmount };
+        if (alreadyGifted) return { status: 'eligible', promotion, overrideAmount, fromOrder };
 
         // Checked before the free line is added: adding it re-prices the whole cart, and a gift line the store
         // can't supply from stock turns an in-stock bill into a Made-to-Order one.
@@ -99,6 +103,7 @@ export function usePromoValidation({ invoice, order }) {
           status: 'eligible',
           promotion,
           overrideAmount,
+          fromOrder,
           freeGiftItem: {
             itemId:   freeItem.item_id,
             itemCode: freeItem.item_code ?? '',
@@ -120,15 +125,17 @@ export function usePromoValidation({ invoice, order }) {
       const hasEffect = (invoiceResult?.promotionDetails?.length ?? 0) > 0
         || (orderResult?.promotionDetails?.length ?? 0) > 0;
 
-      if (!hasEffect) return { status: 'ineligible', promotion };
-      return { status: 'eligible', promotion, overrideAmount };
+      if (!hasEffect) return { status: 'ineligible', promotion, fromOrder };
+      return { status: 'eligible', promotion, overrideAmount, fromOrder };
     },
 
     onSuccess: (result, variables) => {
       const promoCode = typeof variables === 'string' ? variables : variables.promoCode;
       switch (result.status) {
         case 'invalid':
-          toast.error(TOAST.CART.PROMO_INVALID(promoCode));
+          toast.error(result.fromOrder
+            ? `The order's offer ${promoCode} was not found in OrnaVerse, so it could not be carried onto the invoice.`
+            : TOAST.CART.PROMO_INVALID(promoCode));
           tracker.track(EVENTS.PROMO_FAILED, { reason: 'invalid', promoCode, ...sessionCtx });
           return;
 
@@ -152,6 +159,7 @@ export function usePromoValidation({ invoice, order }) {
             promoDetails:   result.promotion,
             overrideAmount: result.overrideAmount ?? null,
             freeGiftItem:   result.freeGiftItem ?? null,
+            fromOrder:      !!result.fromOrder,
           });
           return;
 

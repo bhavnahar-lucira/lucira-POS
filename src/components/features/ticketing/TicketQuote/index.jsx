@@ -84,6 +84,22 @@ const offersFrom = (description) => ({
   making: offerFrom(description, '(?:making|labou?r)'),
 });
 
+/**
+ * The product's size for the quote (rings, bangles, bracelets…): the workflow team's Item Size from its final
+ * details first, then the size agreed on the order, then the size the store asked for. "-" means no size.
+ */
+function sizeFrom(product) {
+  const specs = { ...(product.requested_specs ?? {}), ...(product.specs ?? {}) };
+  const candidates = [
+    product.final_details?.lineItem?.item_size_name,
+    product.final_details?.item_size_name,
+    product.order_details?.size,
+    specs.size,
+  ];
+  const size = candidates.map((v) => String(v ?? '').trim()).find((v) => v && v !== '-');
+  return size ?? '';
+}
+
 const isDiamond = (stone) => /diamond|lgd|solitaire/i.test(`${stone.group ?? ''} ${stone.type ?? ''}`) || stone.groupId === 112;
 const stoneQuality = (stone) => [stone.color, stone.quality].filter(Boolean).join('-');
 
@@ -176,6 +192,7 @@ function Section({ title, discount, onDiscount, children, action }) {
 
 function QuoteDialog({ product, ticket, productId, isOpen, onOpenChange }) {
   const [q, setQ] = useState(() => initialQuote(product, ticket));
+  const [size, setSize] = useState(() => sizeFrom(product));
   const images = useMemo(() => imageChoices(product), [product]);
   const [imageKey, setImageKey] = useState(() => images[0]?.id ?? images[0]?.url ?? null);
   const rateCode = goldKarat(q.metal.karat)?.rateCode;
@@ -203,6 +220,7 @@ function QuoteDialog({ product, ticket, productId, isOpen, onOpenChange }) {
       result,
       productId,
       category: product.requested_specs?.category ?? product.specs?.category ?? '',
+      size: size.trim(),
       imageUrl: absoluteUrl(image),
       dateLabel: new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
       customer: ticket?.customer_name ?? product.customer_name ?? '',
@@ -244,6 +262,9 @@ function QuoteDialog({ product, ticket, productId, isOpen, onOpenChange }) {
         </p>
 
         <div className="flex flex-col gap-3">
+          <Field label="Size (printed on the quote; leave blank if the product has no size)">
+            <Input className="h-10 max-w-48" placeholder="e.g. 14" value={size} onChange={(e) => setSize(e.target.value)} />
+          </Field>
           {images.length > 0 && (
             <Field label="Image on the quote">
               <div className="flex flex-wrap gap-2">

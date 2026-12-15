@@ -31,6 +31,7 @@ import { useBackGuard } from '@/contexts/NavigationGuardContext';
 import { useSmartBack }  from '@/hooks/navigation/useSmartBack';
 import { checkoutSchema }             from '@/validators/checkoutSchema';
 import { selectActiveStoreId } from '@/store/slices/storeSlice';
+import { selectFulfillmentSalesPersonId } from '@/store/slices/cartSlice';
 import { setCheckoutInProgress } from '@/store/slices/uiSlice';
 import tracker from '@/lib/analytics/tracker';
 import EVENTS, { GA_ECOMMERCE_EVENTS, WEBENGAGE_EVENTS } from '@/lib/analytics/events';
@@ -45,7 +46,10 @@ const { LOYALTY_MODE_TYPE } = APP_CONFIG.PAYMENT_MODES;
 function CheckoutScreen() {
   const router  = useRouter();
   const dispatch = useDispatch();
-  const { items, appliedPromos, isEmpty, clearCartKeepCustomer, removeItem, setMakeToOrder, fulfillmentOrderId } = useCart();
+  const { items, appliedPromos, isEmpty, clearCartKeepCustomer, removeItem, setMakeToOrder, fulfillmentOrderId, fulfillmentOrderNo } = useCart();
+  // Billing an order ("Bill now"): the pieces and offers are the order's own and can't be changed here.
+  const isBillingOrder = !!fulfillmentOrderId;
+  const orderSalesPersonId = useSelector(selectFulfillmentSalesPersonId);
   const { total }          = useCartTotals();
   const { customerId, customerName, customerMobile } = useCustomerSession();
   const activeStoreId      = useSelector(selectActiveStoreId);
@@ -71,7 +75,7 @@ function CheckoutScreen() {
   const doc = invoice ?? order;
   const hasDoc = !!doc;
   const [saleMode, setSaleMode] = useState(useSearchParams().get('mode') === 'reserve' ? 'reserve' : 'sale');
-  const canReserve = !!invoice && !order;
+  const canReserve = !!invoice && !order && !isBillingOrder;
   const isReserve = canReserve && saleMode === 'reserve';
   const documentType = isReserve ? 'reserve' : invoice ? 'invoice' : 'order';
   const { placeReserve, isPlacingReserve } = useCreateReserve();
@@ -81,8 +85,12 @@ function CheckoutScreen() {
   const discountBreakdown = getPromoBreakdown(appliedPromos, doc?.promotionDetails ?? []);
 
   const [payments, setPayments] = useState([]);
-  const [salesPersonId, setSalesPersonId] = useState(null);
+  const [chosenSalesPersonId, setSalesPersonId] = useState(null);
   const { salesPersons } = useSalesPersonOptions(activeStoreId);
+  // Billing an order defaults to the consultant who booked it, when they are on this store's list; still changeable.
+  const orderSalesPersonListed = orderSalesPersonId != null
+    && salesPersons.some((p) => p.employee_id === orderSalesPersonId);
+  const salesPersonId = chosenSalesPersonId ?? (orderSalesPersonListed ? orderSalesPersonId : null);
   const salesPersonName = salesPersons.find((p) => p.employee_id === salesPersonId)?.employee_name ?? null;
   const [panNumber, setPanNumber]     = useState(null);
   const [panDocument, setPanDocument] = useState(null);
@@ -234,7 +242,7 @@ function CheckoutScreen() {
         ? await placeInvoice({
             paymentModes: payments, salesPersonId, salesPersonName,
             pricedLineItems: invoice.lineItems, promotionDetails: invoice.promotionDetails,
-            panNumber, specialInstructions,
+            panNumber,
           })
         : await placeOrder({
             paymentModes: payments, salesPersonId, salesPersonName,
@@ -306,9 +314,15 @@ function CheckoutScreen() {
               value={salesPersonId}
               onChange={setSalesPersonId}
             />
+            {isBillingOrder && orderSalesPersonListed && salesPersonId === orderSalesPersonId && (
+              <p className="mt-1.5 text-xs text-muted-foreground">
+                From order {fulfillmentOrderNo}. Change it if someone else is billing.
+              </p>
+            )}
           </section>
           <DiscountSection />
-          {!isPricing && documentType !== 'reserve' && hasDoc && (
+          {/* Instructions are for the making of an order; an invoice bills a finished piece, so none are taken. */}
+          {!isPricing && documentType === 'order' && hasDoc && (
             <SpecialInstructionsSection
               value={specialInstructions}
               onChange={setSpecialInstructions}
@@ -333,7 +347,7 @@ function CheckoutScreen() {
                   item={row.item}
                   displayQuantity={row.displayQuantity}
                   readOnly
-                  onRemove={removeItem}
+                  onRemove={isBillingOrder ? undefined : removeItem}
                   onToggleMakeToOrder={fulfillmentOrderId || isSubmitting ? undefined : setMakeToOrder}
                   priced={row.priced}
                   showPriceBreakdown

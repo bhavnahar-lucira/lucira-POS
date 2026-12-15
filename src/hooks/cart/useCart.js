@@ -117,6 +117,7 @@ export function useCart() {
       fulfillmentOrderId: order.transactionId,
       fulfillmentOrderNo: order.documentNo,
       promoCodes:         order.promoCodes ?? [],
+      salesPersonId:      order.salesPersonId ?? null,
     }));
     toast.success(TOAST.CART.LOADED_FROM_ORDER(order.documentNo));
   };
