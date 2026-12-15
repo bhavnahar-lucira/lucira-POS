@@ -37,7 +37,9 @@ function stageData(stages, stage) {
 /** The 11 workflow stages as a vertical timeline; stages with recorded data expand to show it. */
 export default function WorkflowLifecycleStepper({ order }) {
   const current = getStageMeta(order.current_step)?.stepNumber ?? 0;
-  const isStopped = ['cancelled', 'rejected'].includes(String(order.status).toLowerCase());
+  const isStopped = ['cancelled', 'rejected'].includes(String(order.status).toLowerCase())
+    || String(order.current_step).toLowerCase() === 'cancelled';
+  const isComplete = ['completed', 'archived'].includes(String(order.current_step).toLowerCase());
   const [open, setOpen] = useState(() => new Set([order.current_step]));
 
   const toggle = (key) => setOpen((prev) => {
@@ -47,6 +49,15 @@ export default function WorkflowLifecycleStepper({ order }) {
   });
 
   return (
+    <>
+    {(isStopped || isComplete) && (
+      <p className={cn('mb-3 rounded-lg px-3 py-2 text-xs font-medium',
+        isStopped ? 'bg-status-error/10 text-status-error' : 'bg-status-in-stock/10 text-status-in-stock')}>
+        {isStopped
+          ? `Cancelled${order.cancelled_at ? ` on ${formatDateTime(order.cancelled_at)}` : ''}${current > 0 ? '' : ' — the stage it stopped at is not recorded by the workflow panel.'}`
+          : 'Completed — every stage is done.'}
+      </p>
+    )}
     <ol className="flex flex-col">
       {WORKFLOW_STAGES.map((stage, idx) => {
         const isPast = stage.stepNumber < current;
@@ -119,5 +130,6 @@ export default function WorkflowLifecycleStepper({ order }) {
         );
       })}
     </ol>
+    </>
   );
 }

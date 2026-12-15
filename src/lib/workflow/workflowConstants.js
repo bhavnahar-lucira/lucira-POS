@@ -94,9 +94,21 @@ export const WORKFLOW_STAGES = [
 
 export const WORKFLOW_STEP_ORDER = WORKFLOW_STAGES.map((s) => s.key);
 
+// The panel's end states (current_step), past the 11 stages.
+const END_STAGES = {
+  completed: { label: 'Completed', shortLabel: 'Done', description: 'Order completed', done: true },
+  archived: { label: 'Completed', shortLabel: 'Done', description: 'Order completed and archived', done: true },
+  cancelled: { label: 'Cancelled', shortLabel: 'Cancelled', description: 'Order cancelled', done: false },
+};
+
 export function getStageMeta(stageKey) {
   if (!stageKey) return null;
   const normalized = String(stageKey).toLowerCase().replace(/^\d+_/, '');
+  const end = END_STAGES[normalized];
+  if (end) {
+    // stepNumber past the last stage for a completed order (every stage done), 0 for a cancelled one.
+    return { key: normalized, stageKey, stepNumber: end.done ? WORKFLOW_STAGES.length + 1 : 0, isEnd: true, ...end };
+  }
   return (
     WORKFLOW_STAGES.find(
       (s) =>

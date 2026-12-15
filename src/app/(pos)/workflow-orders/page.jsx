@@ -88,10 +88,14 @@ export default function WorkflowOrdersPage() {
   const refreshAction = { label: 'Refresh', icon: RefreshCw, onClick: () => refetch(), busy: isFetching, spinIcon: true };
 
   const stageCounts = meta?.stage_counts ?? {};
-  const allCount = Object.values(stageCounts).reduce((a, b) => a + b, 0);
+  // `cancelled` counts orders already counted under the step they were cancelled at — not added to All.
+  const allCount = Object.entries(stageCounts).filter(([k]) => k !== 'cancelled').reduce((a, [, b]) => a + b, 0);
+  const withCount = (key, label) => ({ key, label: `${label}${stageCounts[key] ? ` · ${stageCounts[key]}` : ''}` });
   const stageTabs = [
     { key: ALL, label: `All${allCount ? ` · ${allCount}` : ''}` },
-    ...WORKFLOW_STAGES.map((s) => ({ key: s.key, label: `${s.label}${stageCounts[s.key] ? ` · ${stageCounts[s.key]}` : ''}` })),
+    ...WORKFLOW_STAGES.map((s) => withCount(s.key, s.label)),
+    withCount('completed', 'Completed'),
+    withCount('cancelled', 'Cancelled'),
   ];
 
   return (
@@ -110,7 +114,7 @@ export default function WorkflowOrdersPage() {
         </div>
         {updatedAt > 0 && (
           <p className="text-xs text-muted-foreground">
-            Updated {new Date(updatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · refreshes every minute
+            Updated {new Date(updatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} · updates automatically when the workflow team moves an order
           </p>
         )}
         {hasFilters && (

@@ -1,9 +1,11 @@
 // src/lib/workflow/workflowOrdersClient.js
-// SERVER-ONLY. Read-only view of the workflow panel's orders (website DB `order_workflows`),
-// mapped to the POS workflow-orders API shape.
+// SERVER-ONLY. Read-only view of the workflow panel's orders, mapped to the POS workflow-orders API shape.
+// Source: the panel's live Postgres table `workflow_orders` (./workflowPg.js) whenever POS_CAD_PG_* is set;
+// the old website-Mongo `order_workflows` copy is only a fallback (it is no longer kept in step).
 import { getWebsiteDb } from '@/lib/mongo/websiteClient';
 import { getTicketsCollection } from '@/lib/ticketing/ticketStore';
 import { workflowSubStage, SUB_STAGE_PROJECTION } from './subStage';
+import { workflowOnPostgres, listWorkflowDocs, workflowVersionPg, workflowDocsByDocumentNos } from './workflowPg';
 
 const COLLECTION = 'order_workflows';
 const MAX_LIMIT = 250;
@@ -17,6 +19,7 @@ const STAGE_SOURCES = [
   ['6_inward_qc', 'inwardQc'],
   ['7_certificate_team', 'certificateTeam'],
   ['8_invoicing_huid', 'invoicingHuid'],
+  ['9_purchase_invoice', 'purchaseInvoice'],
   ['10_packaging', 'packaging'],
   ['11_shipping', 'shipping'],
 ];
@@ -63,6 +66,7 @@ function toApiOrder(d, ticketDocs = new Map()) {
     narration: d.narration || null,
     created_at: d.createdAt ?? null,
     updated_at: d.updatedAt ?? null,
+    cancelled_at: d.cancelledAt ?? null,
     customer: {
       name: d.customer?.name || [d.customer?.firstName, d.customer?.lastName].filter(Boolean).join(' ') || null,
       phone: d.customer?.phone || null,
@@ -166,6 +170,7 @@ function buildFilter(params, { ignoreStep = false } = {}) {
  * every few seconds and reloads its workflow views only when it changes.
  */
 export async function getWorkflowVersion(params = {}) {
+  if (workflowOnPostgres()) return workflowVersionPg(Array.isArray(params.store_codes) ? params.store_codes : null);
   const col = (await getWebsiteDb()).collection(COLLECTION);
   const filter = buildFilter({ store_codes: params.store_codes });
   const [latest, total] = await Promise.all([
@@ -179,6 +184,14 @@ export async function getWorkflowVersion(params = {}) {
 export async function getWorkflowOrders(params = {}) {
   const limit = Math.min(Math.max(Number(params.limit) || 50, 1), MAX_LIMIT);
   const offset = Math.max(Number(params.offset) || 0, 0);
+  if (workflowOnPostgres()) {
+    const { docs, total, stage_counts } = await listWorkflowDocs(params, { limit, offset });
+    return {
+      success: true,
+      meta: { total, limit, offset, returned: docs.length, stage_counts },
+      data: docs.map((d) => toApiOrder(d)),
+    };
+  }
   const filter = buildFilter(params);
 
   const col = (await getWebsiteDb()).collection(COLLECTION);
@@ -218,6 +231,15 @@ const ticketOrderNumbers = (ticket) => [...new Set([ticket.order_number, ticket.
 
 /** The workflow panel's current stage for a ticket's order (matched by the panel order no., then the POS order no.), or null. */
 export async function getWorkflowStatusForTicket(ticket) {
+  if (workflowOnPostgres()) {
+    // The live panel lists a ticket's order under the OrnaVerse order it placed ("#PN1-RPO-…").
+    // Tickets with no OrnaVerse order yet only have the old copy's "#ORD-<ticket>" entry: kept as before.
+    const posDoc = ticket.pos_order?.document_no;
+    const d = posDoc ? (await workflowDocsByDocumentNos([posDoc])).get(posDoc) : null;
+    if (d) {
+      return { order_number: d.orderNumber ?? null, current_step: d.currentStep ?? null, status: d.status ?? null, updated_at: d.updatedAt ?? null };
+    }
+  }
   const col = (await getWebsiteDb()).collection(COLLECTION);
   const projection = { orderNumber: 1, currentStep: 1, status: 1, updatedAt: 1 };
   const posDoc = ticket.pos_order?.document_no;
@@ -277,6 +299,20 @@ async function findBoundWorkflows(docNos, env, projection) {
 
 /** Current stage per OrnaVerse order no. — { [documentNo]: { order_number, current_step, status, updated_at } }. */
 export async function getWorkflowStatusesByDocumentNos(docNos, { env } = {}) {
+  if (workflowOnPostgres()) {
+    const found = await workflowDocsByDocumentNos(docNos);
+    const live = Object.fromEntries([...found].map(([no, d]) => [no, {
+      order_number: d.orderNumber ?? null, current_step: d.currentStep ?? null, status: d.status ?? null, updated_at: d.updatedAt ?? null,
+      sub_stage: workflowSubStage(d),
+    }]));
+    // Orders the live table doesn't have keep what the old copy showed, as before.
+    const missing = docNos.filter((no) => !live[no]);
+    return missing.length ? { ...(await statusesFromMongo(missing, env)), ...live } : live;
+  }
+  return statusesFromMongo(docNos, env);
+}
+
+async function statusesFromMongo(docNos, env) {
   const bound = await findBoundWorkflows(docNos, env, SUB_STAGE_PROJECTION);
   return Object.fromEntries([...bound].map(([no, d]) => [no, {
     order_number: d.orderNumber ?? null, current_step: d.currentStep ?? null, status: d.status ?? null, updated_at: d.updatedAt ?? null,
@@ -286,6 +322,10 @@ export async function getWorkflowStatusesByDocumentNos(docNos, { env } = {}) {
 
 /** The full workflow order (POS API shape) for one OrnaVerse order no., or null. */
 export async function getWorkflowOrderByDocumentNo(docNo, { env } = {}) {
+  if (workflowOnPostgres()) {
+    const d = (await workflowDocsByDocumentNos([docNo])).get(docNo);
+    if (d) return toApiOrder(d);
+  }
   const match = (await findBoundWorkflows([docNo], env, {})).get(docNo);
   if (!match) return null;
   const doc = await (await getWebsiteDb()).collection(COLLECTION)
