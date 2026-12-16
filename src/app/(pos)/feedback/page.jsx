@@ -217,7 +217,8 @@ function ReplyBox({ item, onSaved }) {
         <Textarea rows={2} className="flex-1" maxLength={2000} value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Reply to the store (optional)" />
       </div>
       <div>
-        <Button type="button" size="sm" className="h-9" disabled={save.isPending} onClick={() => save.mutate()}>
+        {/* Nothing to save until the status changes or a reply is written (a blank history entry helps no one). */}
+        <Button type="button" size="sm" className="h-9" disabled={save.isPending || (status === item.status && !reply.trim())} onClick={() => save.mutate()}>
           {save.isPending ? 'Saving…' : 'Save'}
         </Button>
       </div>

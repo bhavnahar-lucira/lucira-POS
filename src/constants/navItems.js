@@ -54,14 +54,10 @@ export const NAV_GROUPS = [
       // { label: 'Branch Transfer', href: '/branch-transfer', icon: Truck     },
     ],
   },
-  {
-    label: 'Custom orders', icon: Gem, items: [
-      // Estimation module commented out (2026-12-15) — not used much currently; see app/(pos)/estimation/page.jsx.
-      // { label: 'Estimation',   href: '/estimation',   icon: FileSpreadsheet },
-      { label: 'Ticketing',       href: '/ticketing',       icon: Ticket   },
-      { label: 'Order Status',    href: '/workflow-orders', icon: Workflow },
-    ],
-  },
+  // Estimation module commented out (2026-12-15) — not used much currently; see app/(pos)/estimation/page.jsx.
+  // { label: 'Estimation',   href: '/estimation',   icon: FileSpreadsheet },
+  { label: 'Ticketing',    items: [{ label: 'Ticketing',    href: '/ticketing',       icon: Ticket   }] },
+  { label: 'Order Status', items: [{ label: 'Order Status', href: '/workflow-orders', icon: Workflow }] },
   {
     label: 'Customers', icon: Contact, items: [
       // { label: 'Customers',    href: '/customers',    icon: Users           },
