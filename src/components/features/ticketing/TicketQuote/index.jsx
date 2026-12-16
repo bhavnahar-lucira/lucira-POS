@@ -44,10 +44,60 @@ const numText = (v) => {
 const karatLabel = (k) => (numText(k) ? `${numText(k)}K` : '');
 const estimateValue = (estimate, field) => estimate?.changes?.find((c) => c.field === field)?.to ?? null;
 
-/** Offer % written in the ticket description, e.g. "25% discount on diamond, upto 50% on making". */
+// The CAD team types estimate figures as free text, e.g. "14kt-4.00gm", "18KT-0.750gm", "0.399cts& Evil Eye -0.69cts",
+// "46 Diamond & Evil Eye 1 pc". Taking the first number read the karat (14, 18) as the weight and dropped extra stones.
+
+/** Grams from a weight text: the number marked g/gm/gram; else the first number that is not a karat ("14kt"). */
+function gramsFrom(v) {
+  const s = String(v ?? '');
+  const g = s.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b/i);
+  if (g) return g[1];
+  return numText(s.replace(/\d+(?:\.\d+)?\s*(?:k|kt|karat)\b/gi, ' '));
+}
+
+/** "0.399cts& Evil Eye -0.69cts" → ["0.399cts", "Evil Eye -0.69cts"]: one part per stone, in the order CAD wrote them. */
+const stoneParts = (v) => String(v ?? '').split(/\s*(?:&|\+|,|\band\b)\s*/i).map((p) => p.trim()).filter(Boolean);
+/** The stone's name in a part ("Evil Eye"), without numbers and units. */
+const stoneLabel = (p) => String(p ?? '')
+  .replace(/\d+(?:\.\d+)?/g, ' ')
+  .replace(/\b(?:cts?|carats?|pcs?|pieces?|nos?)\b\.?/gi, ' ')
+  .replace(/[^a-z ]/gi, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+const isDiamondLabel = (label) => !label || /diamond|lgd|solitaire/i.test(label);
+
+/**
+ * Stones of an estimate: carat and pieces texts are paired part by part. Diamond parts (or unnamed ones) are diamond
+ * rows; other named stones (evil eye, ruby…) are gemstone rows, with their pieces and carat in the name.
+ */
+function stonesFrom(caratText, piecesText) {
+  const carats = stoneParts(caratText);
+  const pieces = stoneParts(piecesText);
+  const diamonds = [];
+  const gemstones = [];
+  for (let i = 0; i < Math.max(carats.length, pieces.length); i++) {
+    const label = stoneLabel(carats[i]) || stoneLabel(pieces[i]);
+    const carat = numText(carats[i]);
+    const count = numText(pieces[i]);
+    if (!carat && !count) continue;
+    if (isDiamondLabel(label) || /diamond/i.test(label)) diamonds.push({ carat, pieces: count });
+    else gemstones.push({ shape: [label, count && `${count} pc`, carat && `${carat} ct`].filter(Boolean).join(' · '), weight: carat, color: '', rate: '' });
+  }
+  return { diamonds, gemstones };
+}
+
+/**
+ * Offer % written in the ticket description, either way round and one line at a time:
+ * "25% discount on diamond, upto 50% on making" or "DIAMOND VALUE 25% OFF \n MAKING 50% OFF".
+ */
 function offerFrom(text, word) {
-  const m = String(text ?? '').match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*%[^,.;\\n]*?${word}`, 'i'));
-  return m ? m[1] : '';
+  for (const line of String(text ?? '').split(/[\n;]+/)) {
+    const after = line.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*%[^,.]*?${word}`, 'i'));
+    if (after) return after[1];
+    const before = line.match(new RegExp(`${word}[^%\\d,]*?(\\d+(?:\\.\\d+)?)\\s*%`, 'i'));
+    if (before) return before[1];
+  }
+  return '';
 }
 
 function absoluteUrl(file) {
@@ -145,17 +195,20 @@ function initialQuote(product, ticket) {
 
   const text = [specs.requirement_notes, specs.description].filter(Boolean).join(' ');
   const shape = SHAPES.find((sh) => new RegExp(`\\b${sh}\\b`, 'i').test(text)) ?? '';
-  const carat = numText(estimateValue(est, 'Diamond weight (ct)') ?? specs.diamond_weight);
-  const pieces = numText(estimateValue(est, 'Diamond pieces') ?? specs.diamond_pieces);
-  const weight = numText(estimateValue(est, 'Gold weight (g)') ?? specs.gold_weight);
+  const stones = stonesFrom(
+    estimateValue(est, 'Diamond weight (ct)') ?? specs.diamond_weight,
+    estimateValue(est, 'Diamond pieces') ?? specs.diamond_pieces,
+  );
+  const weight = gramsFrom(estimateValue(est, 'Gold weight (g)') ?? specs.gold_weight);
   const lockedRate = product.order_details?.gold_rate ?? ticket?.order_details?.gold_rate ?? null;
+  const quality = estimateValue(est, 'Colour / clarity') ?? specs.color_clarity ?? '';
   return {
     source: lockedRate ? 'confirmed' : 'estimate',
-    diamonds: carat || pieces ? [{
-      shape, quality: estimateValue(est, 'Colour / clarity') ?? specs.color_clarity ?? '', carat, pieces, rate: saved.diamond ?? '',
-    }] : [],
+    // The customer sent the latest estimate back: its figures may change in the next round.
+    rejectedRound: est?.customer_decision === 'rejected' ? est.round ?? null : null,
+    diamonds: stones.diamonds.map((d, i) => ({ shape: i === 0 ? shape : '', quality: i === 0 ? quality : '', carat: d.carat, pieces: d.pieces, rate: saved.diamond ?? '' })),
     metal: { karat: karatLabel(specs.karat), weight, color: specs.metal ?? '', rate: lockedRate ? String(lockedRate) : '' },
-    gemstones: [],
+    gemstones: stones.gemstones,
     making: { weight, rate: saved.making ?? '' },
     discounts: offersFrom(description),
   };
@@ -260,6 +313,12 @@ function QuoteDialog({ product, ticket, productId, isOpen, onOpenChange }) {
               ? 'Weights from the latest CAD estimate; gold rate as locked when the order was confirmed. Diamond and making rates are not set by the CAD team yet — enter the agreed rates.'
               : 'Weights from the latest CAD estimate and today’s gold rate. Diamond and making rates are not set by the CAD team yet — enter the agreed rates.'}
         </p>
+        {q.rejectedRound != null && (
+          <p className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">
+            The customer sent estimate round {q.rejectedRound} back for changes, and the CAD team has not shared a new one yet.
+            These figures come from that round and may change.
+          </p>
+        )}
 
         <div className="flex flex-col gap-3">
           <Field label="Size (printed on the quote; leave blank if the product has no size)">

@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { listOpenCredits } from '@/services/advanceReceiptService';
 import { formatAmountOrDash } from '@/lib/priceUtils';
 
-// The customer's open credits (credit notes, exchange and buyback credit) offered as the ticket's advance.
+// The customer's open credits (credit notes, exchange and buyback credit, scheme balances) offered as the ticket's advance.
 // Choosing one books nothing new in OrnaVerse: the credit stays on the customer's account and is applied
 // against the order at checkout, where it shows among the customer's credits. The server re-checks it.
 

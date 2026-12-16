@@ -1,13 +1,14 @@
 // SERVER-ONLY. A ticket's advance can be an existing OrnaVerse credit the customer already holds — a credit
-// note (POS Return), exchange or buyback credit — instead of a newly booked advance receipt. Nothing is
+// note (POS Return), exchange or buyback credit, or a scheme balance — instead of a newly booked advance receipt. Nothing is
 // created in OrnaVerse: the credit stays on the customer's account and is applied against the order at
 // checkout (it appears there among the customer's credits). This only records, on the ticket, which credit
 // counts as the advance, after checking it with OrnaVerse.
 import { postUpstream } from '@/lib/reports/serverAccess';
 import APP_CONFIG from '@/constants/appConfig';
 
-const { RETURN, EXCHANGE, BUYBACK } = APP_CONFIG.DOCUMENT_TYPES;
-export const ADVANCE_CREDIT_DOCUMENT_IDS = new Set([RETURN, EXCHANGE, BUYBACK]);
+const { RETURN, EXCHANGE, BUYBACK, SCHEME_ENROLLMENT } = APP_CONFIG.DOCUMENT_TYPES;
+// The same credits checkout lets the customer pay with (useInvoiceHelpers' credit note / exchange / scheme buckets).
+export const ADVANCE_CREDIT_DOCUMENT_IDS = new Set([RETURN, EXCHANGE, BUYBACK, SCHEME_ENROLLMENT]);
 
 /**
  * @param {object} session
@@ -18,7 +19,7 @@ export const ADVANCE_CREDIT_DOCUMENT_IDS = new Set([RETURN, EXCHANGE, BUYBACK]);
  */
 export async function verifyAdvanceCredit(session, ticket, credit, amount) {
   if (!ADVANCE_CREDIT_DOCUMENT_IDS.has(credit.document_id)) {
-    return { error: 'Only a credit note, exchange or buyback credit can be used as the advance.', status: 409 };
+    return { error: 'Only a credit note, exchange or buyback credit, or a scheme balance can be used as the advance.', status: 409 };
   }
   let rows;
   try {

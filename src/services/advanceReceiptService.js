@@ -138,13 +138,17 @@ export async function listUnusedAdvanceReceipts(partyId) {
   });
 }
 
+// Credits a ticket's advance can come from: the same ones checkout lets the customer pay with (credit notes,
+// exchange / buyback credit, and scheme balances OrnaVerse reports as available on the enrollment).
 const CREDIT_DOCUMENT_IDS = new Set([
   APP_CONFIG.DOCUMENT_TYPES.RETURN, APP_CONFIG.DOCUMENT_TYPES.EXCHANGE, APP_CONFIG.DOCUMENT_TYPES.BUYBACK,
+  APP_CONFIG.DOCUMENT_TYPES.SCHEME_ENROLLMENT,
 ]);
 const CREDIT_LABEL = {
   [APP_CONFIG.DOCUMENT_TYPES.RETURN]: 'Credit note',
   [APP_CONFIG.DOCUMENT_TYPES.EXCHANGE]: 'Exchange credit',
   [APP_CONFIG.DOCUMENT_TYPES.BUYBACK]: 'Buyback credit',
+  [APP_CONFIG.DOCUMENT_TYPES.SCHEME_ENROLLMENT]: 'Scheme balance',
 };
 
 /**
