@@ -185,6 +185,10 @@ const ATTRIBUTE_ID_FIELDS = [
 export async function getComponentAttribute(component) {
   const body = Object.fromEntries(ATTRIBUTE_ID_FIELDS.map((k) => [k, Number(component[k]) || 0]));
   for (const k of ['collection_id', 'brand_id', 'super_type_id']) if (component[k] != null) body[k] = Number(component[k]) || 0;
+  // A finished item's metal (e.g. 106 Gold) is part of its attribute: without it OrnaVerse returns a metal-less
+  // attribute (LGD/MG/MANGALSUTRA-NECKLACES → 11449 instead of the item's own 6418), and the order line then has no
+  // metal ("Metal --select--" at Order Fulfilment). Sent only when known — stones and raw metal rows have none.
+  if (Number(component.metal_id) > 0) body.metal_id = Number(component.metal_id);
   body.table = component.table ?? '';
   body.depth = component.depth ?? '';
   const response = await axiosInstance.post(API.HELPERS.GET_ATTRIBUTE, body);

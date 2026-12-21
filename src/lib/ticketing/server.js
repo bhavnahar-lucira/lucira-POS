@@ -138,6 +138,42 @@ export function historyEntry(session, store, action, changes = null) {
   };
 }
 
+/**
+ * Fields for the store's "Revise & resubmit" after the CAD team marked a request "Not possible" — the same
+ * fields the workflow panel's own resubmit (store_resubmit_g2d) writes, so the ticket / product is a
+ * "G2D estimate requested" with CAD again on both sides. `set` holds plain field names (prefix them for an item).
+ */
+export function resubmitFields({ session, store, source, specChanges, remarks, newImages, now }) {
+  const by = `${session.username} (STORE)`;
+  // The remarks travel as the entry's note (how the panel reads them), not repeated in `changes`.
+  const changes = {
+    ...specChanges,
+    ...(newImages.length && { reference_images_added: newImages.map((f) => f.file_name) }),
+  };
+  return {
+    set: {
+      status: 'g2d_requested',
+      status_label: 'G2D estimate requested',
+      team_label: 'with CAD',
+      assignee_team: 'with CAD',
+      stage: 'G2D estimate requested',
+      awaiting_cad_since: now,
+      last_moved_to_cad_at: now,
+      is_revisit: true,
+      g2d_resubmit_count: (Number(source.g2d_resubmit_count) || 0) + 1,
+      updated_by: by,
+    },
+    history: {
+      ...historyEntry(session, store, 'g2d_resubmitted', changes),
+      title: 'Revised & resubmitted by Store',
+      author: by,
+      from_to: 'Not possible → G2D estimate requested',
+      note: remarks,
+    },
+    timeline: { stage: 'g2d_requested', title: 'Revised & Resubmitted', description: remarks, actor: by, timestamp: now },
+  };
+}
+
 /** A store comment in the shared format the workflow panel also writes (team 'cad' / 'workflow' on their side). */
 export function commentEntry(session, store, itemId, text) {
   return {

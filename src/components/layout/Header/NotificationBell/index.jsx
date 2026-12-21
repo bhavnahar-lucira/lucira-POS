@@ -39,6 +39,7 @@ function newsKeys(data, todayEvents, transfers, approvalNews, followUps) {
     ...transfers.map((t) => `transfer:${t.transaction_id}`),
     ...todayEvents.map((e) => `${e.type}:${e.partyId}:${today}`),
     ...(data?.g2dShared ?? []).map((t) => `g2d:${t.item_id ?? t.ticket_number}`),
+    ...(data?.g2dNotPossible ?? []).map((t) => `notpossible:${t.item_id ?? t.ticket_number}:${t.not_possible?.count ?? 1}`),
     ...(data?.designReady ?? []).map((t) => `design:${t.item_id ?? t.ticket_number}:${t.latest_design_label}`),
     ...(data?.finalReceived ?? []).map((t) => `final:${t.ticket_number}`),
     ...(data?.readyToConfirm ?? []).map((t) => `confirm:${t.ticket_number}`),

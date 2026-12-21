@@ -153,6 +153,13 @@ const holdActions = [
 export const multiTicketActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('add_item'), specs: ticketSpecsSchema, file_ids: itemFileIds.min(1, 'Add at least one reference image') }),
   z.object({ action: z.literal('update_request'), item_id: itemId, specs: ticketSpecsSchema, file_ids: itemFileIds.default([]) }),
+  z.object({
+    action:   z.literal('resubmit_g2d'),
+    item_id:  itemId,
+    specs:    ticketSpecsSchema,
+    remarks:  text(2000).min(5, 'Write what was discussed with the customer / what changed (at least 5 characters)'),
+    file_ids: itemFileIds.default([]),
+  }),
   z.object({ action: z.literal('approve_g2d'), item_id: itemId, round: z.coerce.number().int().positive() }),
   z.object({
     action:   z.literal('reject_g2d'),
@@ -192,6 +199,12 @@ export const multiTicketActionSchema = z.discriminatedUnion('action', [
 
 export const ticketActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('update_request'), specs: ticketSpecsSchema, file_ids: fileIds.default([]) }),
+  z.object({
+    action:   z.literal('resubmit_g2d'),
+    specs:    ticketSpecsSchema,
+    remarks:  text(2000).min(5, 'Write what was discussed with the customer / what changed (at least 5 characters)'),
+    file_ids: fileIds.default([]),
+  }),
   z.object({ action: z.literal('approve_g2d'), round: z.coerce.number().int().positive(), order: confirmOrderSchema }),
   z.object({
     action:   z.literal('reject_g2d'),

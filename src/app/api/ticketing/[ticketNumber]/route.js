@@ -5,7 +5,7 @@ import { ticketActionSchema, multiTicketActionSchema } from '@/validators/ticket
 import { TICKET_STATUS, PANEL_STATE } from '@/lib/ticketing/constants';
 import {
   getTicketsCollection, getSessionStore, canAccessTicket, claimFiles,
-  historyEntry, toPublicTicket, saveRawCopy, notifyCloud, getTodayGoldRate, commentEntry,
+  historyEntry, toPublicTicket, saveRawCopy, notifyCloud, getTodayGoldRate, commentEntry, resubmitFields,
 } from '@/lib/ticketing/server';
 import { ticketDesigns, g2dEstimates, effectiveStatus, requestedSpecs, isMultiTicket } from '@/lib/ticketing/normalize';
 import { buildMultiAction } from '@/lib/ticketing/multiActions';
@@ -117,6 +117,32 @@ export async function POST(request, { params }) {
         $push: {
           reference_images: { $each: newImages },
           history: historyEntry(session, store, 'request_updated', changes),
+        },
+      };
+    } else if (input.action === 'resubmit_g2d') {
+      // The CAD team marked the request "Not possible": the store revises it and sends it back for an estimate.
+      if (status !== TICKET_STATUS.G2D_NOT_POSSIBLE) {
+        return Response.json({ error: 'Only a request the CAD team marked "Not possible" can be resubmitted.' }, { status: 409 });
+      }
+      const requested = requestedSpecs(ticket);
+      const specChanges = Object.fromEntries(Object.entries(input.specs)
+        .filter(([key, value]) => JSON.stringify(requested[key] ?? null) !== JSON.stringify(value))
+        .map(([key, value]) => [key, { from: requested[key] ?? null, to: value }]));
+      const newImages = await claimFiles(request, input.file_ids, ticket.ticket_number);
+      if (!newImages) return Response.json({ error: 'One or more uploaded files are invalid. Please re-upload.' }, { status: 400 });
+      const built = resubmitFields({ session, store, source: ticket, specChanges, remarks: input.remarks, newImages, now });
+      update = {
+        $set: {
+          ...Object.fromEntries(Object.entries(specChanges).map(([key, { to }]) => [`specs.${key}`, to])),
+          requested_specs: input.specs,
+          ...built.set,
+          updated_at: now,
+          updatedAt: now,
+        },
+        $push: {
+          reference_images: { $each: newImages },
+          history: built.history,
+          timeline: built.timeline,
         },
       };
     } else if (input.action === 'approve_g2d' || input.action === 'reject_g2d') {

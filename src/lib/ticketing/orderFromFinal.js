@@ -255,8 +255,11 @@ export async function buildOrderFromFinal(final, ticket, lookups, overrides = {}
     check('Net amount = sub total + tax', num(final.netAmount), netAmount),
   );
 
-  // OrnaVerse never moves a temporary upload on an order line to permanent storage.
-  const imagePath = lineItem.image || null;
+  // OrnaVerse never moves a temporary upload on an order line to permanent storage. The workflow team's item already
+  // has its image in OrnaVerse's own storage (ProductImage/…), which is what its screens (Order Fulfilment) show — a
+  // CDN link on the line shows blank there. The CDN link stays in the line's narration ("Design image: …").
+  const ownImage = typeof selectedItem.image === 'string' && /^ProductImage\//i.test(selectedItem.image) ? selectedItem.image : null;
+  const imagePath = ownImage || lineItem.image || null;
   if (!imagePath) warnings.push('The workflow team sent no final design image for this product.');
 
   const taxTemplate = refRow?.item_taxes?.length ? refRow.item_taxes : defaultRow.item_taxes ?? [];

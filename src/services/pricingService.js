@@ -71,7 +71,7 @@ export async function calculateItemRates(items, documentId = 52) {
  *   scalePricedRowToQuantity) — its `sku` is set when a real piece was
  *   priced, absent for made-to-order
  */
-export async function priceItemAsSold({ item, companyId, stockRows }) {
+export async function priceItemAsSold({ item, companyId, stockRows, preferredStockJournalId = null }) {
   if (!item?.item_id) return null;
 
   if (companyId) {
@@ -82,7 +82,10 @@ export async function priceItemAsSold({ item, companyId, stockRows }) {
     // filtered client-side, take:1 could land exactly on an allocated row
     // and miss other genuinely-available stock one row further down.
     const rows = stockRows ?? (await getStockPieces({ itemId: item.item_id, companyId, take: 5 }))?.data?.Entities ?? [];
-    const row = rows.find((r) => !r.is_allocated);
+    // A piece staff picked on the product page is quoted when it is still free; otherwise the first free one.
+    const row = (preferredStockJournalId != null
+      && rows.find((r) => r.stock_journal_id === preferredStockJournalId && !r.is_allocated))
+      || rows.find((r) => !r.is_allocated);
     if (row) {
       // Price the row AS-IS first (whatever its own pieces count is) — the
       // server prices a bulk row's real rates off its real weight, so this

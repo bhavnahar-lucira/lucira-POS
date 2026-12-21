@@ -87,6 +87,9 @@ const cartSlice = createSlice({
       );
       if (existing) {
         existing.quantity += incoming.quantity ?? 1;
+        if (incoming.preferredPieceIds?.length) {
+          existing.preferredPieceIds = [...new Set([...(existing.preferredPieceIds ?? []), ...incoming.preferredPieceIds])];
+        }
       } else {
         state.items.push({
           itemId:     incoming.itemId,
@@ -109,6 +112,8 @@ const cartSlice = createSlice({
           // lines added before this field existed or via a path that doesn't
           // pass it — StockStatusBadge renders nothing for null (no badge, never a wrong one).
           hasStock:   incoming.hasStock ?? null,
+          // Pieces (stock_journal_id) staff picked on the product page; checkout bills these first.
+          ...(incoming.preferredPieceIds?.length && { preferredPieceIds: incoming.preferredPieceIds }),
           ...(incoming.customLineId && {
             customLineId: incoming.customLineId,
             customLine:   incoming.customLine,

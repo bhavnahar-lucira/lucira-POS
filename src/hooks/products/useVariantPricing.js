@@ -9,13 +9,14 @@ import APP_CONFIG from '@/constants/appConfig';
 /**
  * @param {object|null} item — full item object (from Style/Retrieve's
  *   style_variants[] or Items/Retrieve), or null/undefined to disable.
+ * @param {{ pieceId?: number|null }} [options] — stock_journal_id of the piece picked on the product page.
  */
-export function useVariantPricing(item) {
+export function useVariantPricing(item, { pieceId = null } = {}) {
   const activeStoreId = useSelector(selectActiveStoreId);
   const queryClient = useQueryClient();
 
   return useQuery({
-    queryKey: QUERY_KEYS.ITEMS.PRICING(item?.item_id, activeStoreId),
+    queryKey: [...QUERY_KEYS.ITEMS.PRICING(item?.item_id, activeStoreId), pieceId],
     queryFn: async () => {
       const stock = activeStoreId
         ? await queryClient.fetchQuery({
@@ -24,7 +25,9 @@ export function useVariantPricing(item) {
           staleTime: APP_CONFIG.STALE_TIME.STOCK,
         })
         : null;
-      return priceItemAsSold({ item, companyId: activeStoreId, stockRows: stock?.data?.Entities });
+      return priceItemAsSold({
+        item, companyId: activeStoreId, stockRows: stock?.data?.Entities, preferredStockJournalId: pieceId,
+      });
     },
     enabled: !!item?.item_id,
     staleTime: APP_CONFIG.STALE_TIME.STOCK,

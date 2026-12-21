@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useQueryClient } from '@tanstack/react-query';
-import { ClipboardCheck, ClipboardList, Clock, MessageSquare, PauseCircle, PenTool, PlayCircle, Timer, Wallet } from 'lucide-react';
+import { Ban, ClipboardCheck, ClipboardList, Clock, MessageSquare, PauseCircle, PenTool, PlayCircle, Timer, Wallet } from 'lucide-react';
 
 import { ticketHref } from '@/components/features/ticketing/TicketList';
 import { QUERY_KEYS } from '@/constants/queryKeys';
@@ -36,6 +36,7 @@ export default function TicketNotificationsList({ data, onNavigate }) {
     onNavigate?.();
   };
   const g2dShared = data?.g2dShared ?? [];
+  const g2dNotPossible = data?.g2dNotPossible ?? [];
   const designReady = data?.designReady ?? [];
   const finalReceived = data?.finalReceived ?? [];
   const cadOverdue = data?.cadOverdue ?? [];
@@ -44,7 +45,7 @@ export default function TicketNotificationsList({ data, onNavigate }) {
   const hoOnHold = data?.hoOnHold ?? [];
   const hoResumed = data?.hoResumed ?? [];
   const hoDelayed = data?.hoDelayed ?? [];
-  if (![g2dShared, designReady, finalReceived, cadOverdue, readyToConfirm, newComments, hoOnHold, hoResumed, hoDelayed].some((l) => l.length)) return null;
+  if (![g2dShared, g2dNotPossible, designReady, finalReceived, cadOverdue, readyToConfirm, newComments, hoOnHold, hoResumed, hoDelayed].some((l) => l.length)) return null;
 
   return (
     <div className="flex flex-col gap-2">
@@ -80,6 +81,19 @@ export default function TicketNotificationsList({ data, onNavigate }) {
         >
           <strong>{t.ticket_number}</strong>{storeText(t)}{t.customer_name ? ` · ${t.customer_name}` : ''}: store response delayed by{' '}
           {formatMinutes(t.delayed_minutes)} at {t.step}{t.on_hold ? ' (now on hold)' : ''}.
+        </NoticeRow>
+      ))}
+      {g2dNotPossible.map((t) => (
+        <NoticeRow
+          onNavigate={navigate}
+          key={`notpossible-${t.item_id ?? t.ticket_number}`}
+          href={noticeHref(t)}
+          icon={Ban}
+          tone="border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-100"
+        >
+          The CAD team marked <strong>{t.ticket_number}</strong>{productText(t)}
+          {t.customer_name ? ` · ${t.customer_name}` : ''} as not possible
+          {t.not_possible?.reason ? ` (${t.not_possible.reason})` : ''}. Kindly discuss with the customer and revise &amp; resubmit.
         </NoticeRow>
       ))}
       {g2dShared.map((t) => (

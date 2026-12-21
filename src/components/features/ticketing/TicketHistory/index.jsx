@@ -41,6 +41,8 @@ const ACTION_STYLE = {
   customer_confirm_order: { icon: CheckCircle2, tone: 'success' },
   order_confirmed: { icon: BadgeCheck, tone: 'success' },
   g2d_rejected: { icon: MessageSquareWarning, tone: 'warning' },
+  g2d_not_possible: { icon: AlertTriangle, tone: 'danger' },
+  g2d_resubmitted: { icon: RotateCcw, tone: 'store' },
   design_shared: { icon: PenTool, tone: 'cad' },
   share_cad_design: { icon: PenTool, tone: 'cad' },
   design_approved: { icon: CheckCircle2, tone: 'success' },
@@ -201,7 +203,9 @@ function quotesOf(entry) {
   const quotes = [];
   if (c.feedback) quotes.push({ label: 'Customer feedback', text: c.feedback });
   if (c.reason) quotes.push({ label: entry.action === 'ticket_on_hold' ? 'Reason for hold' : 'Reason', text: c.reason });
-  if (entry.note) {
+  // The panel's "Not possible" logs the reason both as a change row and as the note — show it once.
+  const noteInChanges = Array.isArray(entry.changes) && entry.changes.some((ch) => ch?.to === entry.note);
+  if (entry.note && !noteInChanges) {
     quotes.push({ label: actorOf(entry).team === 'cad' ? 'CAD note' : 'Note', text: entry.note });
   }
   if (c.note) quotes.push({ label: 'Note', text: c.note });

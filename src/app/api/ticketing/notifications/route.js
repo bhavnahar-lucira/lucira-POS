@@ -5,7 +5,7 @@ import { activeHold, mostUrgentStep } from '@/lib/ticketing/responseTimer';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const empty = () => ({
-  g2dShared: [], designReady: [], finalReceived: [], cadOverdue: [], readyToConfirm: [], newComments: [],
+  g2dShared: [], g2dNotPossible: [], designReady: [], finalReceived: [], cadOverdue: [], readyToConfirm: [], newComments: [],
   hoOnHold: [], hoResumed: [], hoDelayed: [],
 });
 const CLOSED = [TICKET_STATUS.ORDER_PLACED, TICKET_STATUS.CANCELLED];
@@ -19,6 +19,7 @@ const summary = (t, item = null) => ({
   item_category: item?.requested_specs?.category ?? null,
   latest_design_label: (item ?? t).latest_design_label ?? null,
   awaiting_cad_since: (item ?? t).awaiting_cad_since ?? null,
+  not_possible: (item ?? t).not_possible ?? null,
 });
 
 const openTickets = async (filter) => (await (await getTicketsCollection())
@@ -38,6 +39,7 @@ function addStoreNotices(result, tickets) {
     for (const [item, status] of units) {
       const entry = summary(t, item);
       if (status === TICKET_STATUS.G2D_SHARED) result.g2dShared.push(entry);
+      if (status === TICKET_STATUS.G2D_NOT_POSSIBLE) result.g2dNotPossible.push(entry);
       if (status === TICKET_STATUS.AWAITING_CUSTOMER_FEEDBACK) result.designReady.push(entry);
       if ([TICKET_STATUS.AWAITING_G2D, TICKET_STATUS.AWAITING_CAD].includes(status) && overdue(entry)) {
         result.cadOverdue.push({ ...entry, days_waiting: Math.floor((Date.now() - new Date(entry.awaiting_cad_since).getTime()) / DAY_MS) });

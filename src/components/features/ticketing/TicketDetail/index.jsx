@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { Check, CheckCircle2, MessageSquareWarning, Pencil, XCircle } from 'lucide-react';
+import { Ban, Check, CheckCircle2, MessageSquareWarning, Pencil, Send, XCircle } from 'lucide-react';
 
 import TicketFileThumb from '@/components/features/ticketing/TicketFileThumb';
 import TicketOrderPanel from '@/components/features/ticketing/TicketOrderPanel';
@@ -43,6 +43,7 @@ import CheckoutPaymentSection from '@/components/features/checkout/CheckoutPayme
 
 export const STATUS_TONES = {
   awaiting_g2d: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200',
+  g2d_not_possible: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
   g2d_shared: 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200',
   awaiting_cad: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200',
   awaiting_customer_feedback: 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200',
@@ -66,6 +67,8 @@ const STAGES = [
 ];
 
 const STAGE_BY_STATUS = {
+  // "Not possible" sends the ticket back to the request step (the store revises and resubmits it).
+  g2d_not_possible: 0,
   awaiting_g2d: 1,
   g2d_shared: 2,
   awaiting_cad: 3,
@@ -81,6 +84,8 @@ export const ACTION_LABELS = {
   share_g2d_estimate: 'Estimate shared by CAD team',
   g2d_approved: 'Customer approved estimate – order confirmed',
   g2d_rejected: 'Estimate changes requested',
+  g2d_not_possible: 'CAD team: estimate not possible – sent back to the store',
+  g2d_resubmitted: 'Request revised & resubmitted to the CAD team',
   design_shared: 'Design shared by CAD team',
   share_cad_design: 'CAD design shared by CAD team',
   order_created: 'Final details sent · manufacturing order created by workflow team',
@@ -700,16 +705,54 @@ export function PreviousFinalDetails({ revisions }) {
   );
 }
 
-export function EditRequestDialog({ ticket, isOpen, onOpenChange, isPending, onSave, maxFiles }) {
+/** Why the CAD team marked this ticket / product "Not possible", and what the store does next. */
+export function NotPossibleNotice({ info, onResubmit, canResubmit = true }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-100">
+      <p className="flex items-center gap-1.5 font-semibold">
+        <Ban size={16} aria-hidden="true" /> The CAD team marked this request as not possible
+      </p>
+      {info?.reason && <p className="whitespace-pre-line">Reason: {info.reason}</p>}
+      <p className="text-xs opacity-80">
+        {[info?.by, info?.at ? formatDateTime(info.at) : null, info?.count > 1 ? `${info.count} times so far` : null].filter(Boolean).join(' · ')}
+      </p>
+      <p>Discuss alternatives with the customer, revise the request and resubmit it for a fresh estimate — or cancel it.</p>
+      {canResubmit && onResubmit && (
+        <div>
+          <Button type="button" className="h-10 gap-1.5" onClick={onResubmit}>
+            <Send size={16} aria-hidden="true" /> Revise & resubmit
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Edits the request. With `resubmit` it is the store's "Revise & resubmit" after a "Not possible":
+ * a note on what was discussed is required and the request goes back to the CAD team for an estimate.
+ */
+export function EditRequestDialog({ ticket, isOpen, onOpenChange, isPending, onSave, maxFiles, resubmit = false }) {
   const [specs, setSpecs] = useState(() => specsFromTicket(ticket.requested_specs));
   const [files, setFiles] = useState([]);
+  const [remarks, setRemarks] = useState('');
+  const remarksOk = remarks.trim().length >= 5;
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>Update request</DialogTitle>
-          <DialogDescription>Changes are sent to the CAD team and recorded in the ticket history.</DialogDescription>
+          <DialogTitle>{resubmit ? 'Revise & resubmit to the CAD team' : 'Update request'}</DialogTitle>
+          <DialogDescription>
+            {resubmit
+              ? 'Change what the customer agreed to, note what was discussed, and send it back for a fresh estimate. Recorded in the ticket history.'
+              : 'Changes are sent to the CAD team and recorded in the ticket history.'}
+          </DialogDescription>
         </DialogHeader>
+        {resubmit && ticket.not_possible?.reason && (
+          <p className="rounded-lg bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950/40 dark:text-red-100">
+            CAD team&apos;s reason: {ticket.not_possible.reason}
+          </p>
+        )}
         <TicketRequestFields
           specs={specs}
           onSpecsChange={setSpecs}
@@ -718,10 +761,27 @@ export function EditRequestDialog({ ticket, isOpen, onOpenChange, isPending, onS
           existingFileCount={ticket.reference_images?.length ?? 0}
           maxFiles={maxFiles}
         />
+        {resubmit && (
+          <FormField label="What was discussed with the customer / what changed" htmlFor="resubmit-remarks" required>
+            <Textarea
+              id="resubmit-remarks"
+              rows={3}
+              maxLength={2000}
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+              placeholder="e.g. Customer agreed to 14K instead of 18K and a lower gold weight"
+            />
+          </FormField>
+        )}
         <DialogFooter>
           <Button type="button" variant="outline" className="h-11" onClick={() => onOpenChange(false)}>Cancel</Button>
-          <Button type="button" className="h-11" disabled={isPending} onClick={() => onSave({ specs, file_ids: files.map((f) => f.id) })}>
-            {isPending ? 'Saving…' : 'Save changes'}
+          <Button
+            type="button"
+            className="h-11"
+            disabled={isPending || (resubmit && !remarksOk)}
+            onClick={() => onSave({ specs, file_ids: files.map((f) => f.id), ...(resubmit && { remarks: remarks.trim() }) })}
+          >
+            {isPending ? (resubmit ? 'Resubmitting…' : 'Saving…') : (resubmit ? 'Resubmit to CAD team' : 'Save changes')}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -811,14 +871,21 @@ export default function TicketDetail({ ticket, partyId }) {
           <StepCard
             step={1}
             title="Customer requirement"
-            isCurrent={status === TICKET_STATUS.AWAITING_G2D}
-            prompt="Waiting for the CAD team's estimate. The request can still be updated until it is shared."
-            actions={(
+            isCurrent={status === TICKET_STATUS.AWAITING_G2D || status === TICKET_STATUS.G2D_NOT_POSSIBLE}
+            prompt={status === TICKET_STATUS.G2D_NOT_POSSIBLE
+              ? null
+              : "Waiting for the CAD team's estimate. The request can still be updated until it is shared."}
+            actions={status === TICKET_STATUS.G2D_NOT_POSSIBLE ? (
+              <Button type="button" className="h-11 gap-1.5" onClick={() => setDialog('resubmit')}>
+                <Send size={16} aria-hidden="true" /> Revise & resubmit
+              </Button>
+            ) : (
               <Button type="button" variant="outline" className="h-11 gap-1.5" onClick={() => setDialog('edit')}>
                 <Pencil size={16} aria-hidden="true" /> Update request
               </Button>
             )}
           >
+            {status === TICKET_STATUS.G2D_NOT_POSSIBLE && <NotPossibleNotice info={ticket.not_possible} canResubmit={false} />}
             <InfoGrid items={SPEC_LABELS.map(([key, label]) => [label, formatSpec(key, requested[key])])} />
             {requested.requirement_notes && <TextBlock label="Requirement">{requested.requirement_notes}</TextBlock>}
             {requested.description && <TextBlock label="Description / discount & offer">{requested.description}</TextBlock>}
@@ -1092,6 +1159,16 @@ export default function TicketDetail({ ticket, partyId }) {
           onOpenChange={(open) => setDialog(open ? 'edit' : null)}
           isPending={action.isPending}
           onSave={(payload) => run({ action: 'update_request', ...payload }, 'Request updated.')}
+        />
+      )}
+      {dialog === 'resubmit' && (
+        <EditRequestDialog
+          ticket={ticket}
+          isOpen
+          resubmit
+          onOpenChange={(open) => setDialog(open ? 'resubmit' : null)}
+          isPending={action.isPending}
+          onSave={(payload) => run({ action: 'resubmit_g2d', ...payload }, 'Request resubmitted to the CAD team for a fresh estimate.')}
         />
       )}
     </div>

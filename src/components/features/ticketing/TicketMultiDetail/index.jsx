@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useSelector } from 'react-redux';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { Check, CheckCircle2, ClipboardCheck, MessageSquareWarning, Pencil, Plus, ShoppingCart, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, ClipboardCheck, Loader2, MessageSquareWarning, Pencil, Plus, ShoppingCart, XCircle } from 'lucide-react';
 
 import TicketFileThumb from '@/components/features/ticketing/TicketFileThumb';
 import TicketComments from '@/components/features/ticketing/TicketComments';
@@ -18,7 +18,7 @@ import { productProblem } from '@/components/features/ticketing/TicketMultiForm'
 import { OrderLineReview, useOrderLookups, useTicketCartHandoff } from '@/components/features/ticketing/TicketOrderPanel';
 import {
   TicketStatusBadge, Card, InfoGrid, TextBlock, ReasonDialog, DecisionTag, FormField, FormSection, FinalDetails,
-  ReopenFinalDialog, PreviousFinalDetails, EditRequestDialog, ACTION_LABELS, SPEC_LABELS,
+  ReopenFinalDialog, PreviousFinalDetails, EditRequestDialog, NotPossibleNotice, ACTION_LABELS, SPEC_LABELS,
   formatDateTime, formatProfileDate, formatSpec, designFiles, versionText, todayIso,
 } from '@/components/features/ticketing/TicketDetail';
 import AdvanceReceiptLink from '@/components/features/ticketing/AdvanceReceiptLink';
@@ -59,6 +59,8 @@ const MULTI_ACTION_LABELS = {
 
 const ITEM_STEPS = ['Request', 'Estimate', 'Estimate approval', 'Order & advance', 'CAD design', 'CAD approval', 'Final details', 'Order'];
 const STEP_BY_STATUS = {
+  // "Not possible" sends the product back to the request step (the store revises and resubmits it).
+  g2d_not_possible: 0,
   awaiting_g2d: 1,
   g2d_shared: 2,
   g2d_approved: 3,
@@ -172,7 +174,12 @@ function ProductCard({ ticket, item, partyId, run, isPending, canChange }) {
           {(item.cancel_reason ?? ticket.cancel_reason) && <><br />Reason: {item.cancel_reason ?? ticket.cancel_reason}</>}
         </p>
       ) : (
-        <ItemProgress status={status} />
+        <>
+          <ItemProgress status={status} />
+          {status === TICKET_STATUS.G2D_NOT_POSSIBLE && (
+            <NotPossibleNotice info={item.not_possible} canResubmit={canChange} onResubmit={() => setDialog('resubmit')} />
+          )}
+        </>
       )}
 
       <InfoGrid items={SPEC_LABELS.map(([key, label]) => [label, formatSpec(key, requested[key])])} />
@@ -303,6 +310,17 @@ function ProductCard({ ticket, item, partyId, run, isPending, canChange }) {
           onOpenChange={(open) => setDialog(open ? 'edit' : null)}
           isPending={isPending}
           onSave={(payload) => act({ action: 'update_request', ...payload }, `${item.item_id} updated.`)}
+        />
+      )}
+      {dialog === 'resubmit' && (
+        <EditRequestDialog
+          ticket={item}
+          isOpen
+          resubmit
+          maxFiles={TICKET_ITEM_MAX_FILES}
+          onOpenChange={(open) => setDialog(open ? 'resubmit' : null)}
+          isPending={isPending}
+          onSave={(payload) => act({ action: 'resubmit_g2d', ...payload }, `${item.item_id} resubmitted to the CAD team for a fresh estimate.`)}
         />
       )}
       <ReasonDialog
@@ -678,7 +696,7 @@ function MultiOrderPanel({ ticket, partyId }) {
   const [note, setNote] = useState('');
   const [overrides, setOverrides] = useState({});
   const { ready, lookups } = useOrderLookups();
-  const { sendToCart, isAttaching, isPreparing } = useTicketCartHandoff(ticket, lookups);
+  const { sendToCart, runCheckout, isAttaching, isPreparing, isBusy, inCart, goToCheckout } = useTicketCartHandoff(ticket, lookups);
   const products = ticket.items.filter(isActive);
 
   const query = useQuery({
@@ -718,7 +736,7 @@ function MultiOrderPanel({ ticket, partyId }) {
   const canProceed = results.length === products.length && !blocked && !isRebuilding;
   const netTotal = results.reduce((t, { result }) => t + (result.summary?.netAmount ?? 0), 0);
 
-  const handleCheckout = async () => {
+  const handleCheckout = () => runCheckout(async () => {
     if (hasNotes) {
       await action.mutateAsync({
         action: 'acknowledge_pricing',
@@ -729,10 +747,10 @@ function MultiOrderPanel({ ticket, partyId }) {
         note: note.trim() || null,
       }).catch(() => toast.warning('The acknowledgement could not be saved to the ticket history — the order still proceeds.'));
     }
-    await sendToCart(results.map(({ item, view, result }) => ({
+    return sendToCart(results.map(({ item, view, result }) => ({
       final: item.final_details, view, overrides: overrides[item.item_id] ?? {}, line: result.line,
     })));
-  };
+  });
 
   return (
     <div className="flex flex-col gap-4 rounded-xl border border-primary/30 bg-primary/5 p-4 sm:p-5">
@@ -770,9 +788,18 @@ function MultiOrderPanel({ ticket, partyId }) {
           <Textarea id="multi-ack-note" rows={2} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
         </div>
       )}
-      <Button type="button" className="h-11 gap-1.5 sm:self-end" disabled={!canProceed || action.isPending || isAttaching || isPreparing} onClick={handleCheckout}>
-        <ShoppingCart size={16} aria-hidden="true" /> {isPreparing ? 'Preparing OrnaVerse items…' : isAttaching ? 'Logging in customer…' : action.isPending ? 'Saving…' : 'Proceed to checkout'}
-      </Button>
+      {inCart && !isBusy ? (
+        <Button type="button" className="h-11 gap-1.5 sm:self-end" onClick={goToCheckout}>
+          <ShoppingCart size={16} aria-hidden="true" /> Already in cart · Go to checkout
+        </Button>
+      ) : (
+        <Button type="button" className="h-11 gap-1.5 sm:self-end" disabled={!canProceed || isBusy || action.isPending || isAttaching || isPreparing} onClick={handleCheckout}>
+          {isBusy || isPreparing || isAttaching || action.isPending
+            ? <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+            : <ShoppingCart size={16} aria-hidden="true" />}
+          {isPreparing ? "Opening the workflow team's OrnaVerse items…" : isAttaching ? 'Logging in customer…' : action.isPending ? 'Saving…' : isBusy ? 'Opening checkout…' : 'Proceed to checkout'}
+        </Button>
+      )}
     </div>
   );
 }

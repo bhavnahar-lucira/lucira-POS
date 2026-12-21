@@ -313,7 +313,13 @@ async function fetchStockCandidatesByItemId({ items, activeStoreId }) {
  */
 async function claimStockPieces({ item, activeStoreId, claimed, candidatesByItemId }) {
   let rows = candidatesByItemId.get(item.itemId) ?? [];
-  let available = rows.filter((r) => !r.is_allocated && !claimed.has(r.stock_journal_id));
+  // Pieces picked on the product page go first; any other free piece covers the rest (or stands in if a
+  // picked piece was sold / allocated meanwhile).
+  const preferred = new Set(item.preferredPieceIds ?? []);
+  const freeRows = (list) => list
+    .filter((r) => !r.is_allocated && !claimed.has(r.stock_journal_id))
+    .sort((a, b) => Number(preferred.has(b.stock_journal_id)) - Number(preferred.has(a.stock_journal_id)));
+  let available = freeRows(rows);
 
   // Only re-fetches (scoped to just THIS item_id) when the shared batch looks
   // insufficient for what THIS item needs — see this function's header for
@@ -331,7 +337,7 @@ async function claimStockPieces({ item, activeStoreId, claimed, candidatesByItem
   if (needsRefetch) {
     const response = await getStockPieces({ itemId: item.itemId, companyId: activeStoreId });
     rows = response?.data?.Entities ?? [];
-    available = rows.filter((r) => !r.is_allocated && !claimed.has(r.stock_journal_id));
+    available = freeRows(rows);
   }
 
   if (item.fulfillmentItemLineNo != null) {

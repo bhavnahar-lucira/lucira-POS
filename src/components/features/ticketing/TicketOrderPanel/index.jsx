@@ -1,11 +1,11 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useDispatch, useSelector } from 'react-redux';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { toast } from 'sonner';
-import { AlertTriangle, CheckCircle2, ShoppingCart } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Loader2, ShoppingCart } from 'lucide-react';
 
 import InlineLoader from '@/components/shared/InlineLoader';
 import InvoiceReportButton from '@/components/features/checkout/InvoiceReportButton';
@@ -133,25 +133,28 @@ export function useTicketCartHandoff(ticket, lookups) {
   const fulfillmentOrderNo = useSelector(selectFulfillmentOrderNo);
   const [isAttaching, setIsAttaching] = useState(false);
   const [isPreparing, setIsPreparing] = useState(false);
+  const [isBusy, setIsBusy] = useState(false);
+  const busyRef = useRef(false);
 
   const sendToCart = async (products) => {
     // Same customer's cart is billing an order: it isn't detached below, so the ticket's lines couldn't be added.
     if (fulfillmentOrderNo && cartCustomerId === ticket.customer_party_id) {
       toast.error(orderBillingAddBlockedMessage(fulfillmentOrderNo));
-      return;
+      return false;
     }
     const lines = [];
     setIsPreparing(true);
     try {
       for (const { final, view, overrides, line } of products) {
-        const item = await ensureDesignItem({ final, line, ref: view.item_id ?? view.ticket_number });
+        // The workflow team's own OrnaVerse item, fetched as it is — nothing is created or overwritten.
+        const item = await ensureDesignItem({ ticket, final, view });
         const result = await buildOrderFromFinal(final, view, lookups, overrides, { item });
         if (result.blockers?.length || !result.line) throw new Error(result.blockers?.[0] ?? `The order line for ${item.item_code} could not be built.`);
         lines.push({ item: result.item, line: result.line, summary: result.summary });
       }
     } catch (err) {
       toast.error(`The OrnaVerse item could not be prepared: ${err.serverMessage ?? err.message}`);
-      return;
+      return false;
     } finally {
       setIsPreparing(false);
     }
@@ -217,9 +220,31 @@ export function useTicketCartHandoff(ticket, lookups) {
     }
     toast.success(`Order for ${ticket.ticket_number} added to the cart.`);
     router.push('/checkout');
+    return true;
   };
 
-  return { sendToCart, isAttaching, isPreparing };
+  // One checkout at a time: a second click (or a double click before the button disables) does nothing, and the
+  // button stays locked once the order line is on its way to checkout, so the same ticket can't be sent twice.
+  const runCheckout = async (fn) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setIsBusy(true);
+    let sent = false;
+    try {
+      sent = (await fn()) === true;
+    } finally {
+      if (!sent) {
+        busyRef.current = false;
+        setIsBusy(false);
+      }
+    }
+  };
+  // This ticket's order line is already in the cart for its customer: go there instead of building it again.
+  const inCart = cartCustomerId === ticket.customer_party_id
+    && cartItems.some((i) => i.ticketNumber === ticket.ticket_number && i.customLine);
+  const goToCheckout = () => router.push('/checkout');
+
+  return { sendToCart, runCheckout, isAttaching, isPreparing, isBusy, inCart, goToCheckout };
 }
 
 /** Blockers, OrnaVerse choices, mapping notes, figure checks and totals for one order line. */
@@ -309,7 +334,7 @@ export default function TicketOrderPanel({ ticket, partyId, onRequestChanges }) 
   const [overrides, setOverrides] = useState({});
   const chooseOverride = (key, value) => setOverrides((prev) => ({ ...prev, [key]: Number(value) }));
   const { ready: lookupsReady, lookups } = useOrderLookups();
-  const { sendToCart, isAttaching, isPreparing } = useTicketCartHandoff(ticket, lookups);
+  const { sendToCart, runCheckout, isAttaching, isPreparing, isBusy, inCart, goToCheckout } = useTicketCartHandoff(ticket, lookups);
 
   const final = ticket.final_details;
   const query = useQuery({
@@ -355,14 +380,15 @@ export default function TicketOrderPanel({ ticket, partyId, onRequestChanges }) 
     })
     : Promise.resolve());
 
-  const handleCheckout = async () => {
+  const handleCheckout = () => runCheckout(async () => {
     try {
       await recordAcknowledgement();
     } catch (err) {
-      return toast.error(err.message);
+      toast.error(err.message);
+      return false;
     }
-    await sendToCart([{ final, view: ticket, overrides, line }]);
-  };
+    return sendToCart([{ final, view: ticket, overrides, line }]);
+  });
 
   return (
     <div className="flex flex-col gap-4 rounded-lg border border-primary/30 bg-primary/5 p-3 sm:p-4">
@@ -396,9 +422,18 @@ export default function TicketOrderPanel({ ticket, partyId, onRequestChanges }) 
             />
           </div>
         )}
-        <Button type="button" className="h-11 w-full gap-1.5 sm:w-auto" disabled={!canProceed || action.isPending || isAttaching || isPreparing} onClick={handleCheckout}>
-          <ShoppingCart size={16} aria-hidden="true" /> {isPreparing ? 'Preparing OrnaVerse item…' : isAttaching ? 'Logging in customer…' : action.isPending ? 'Saving…' : 'Proceed to checkout'}
-        </Button>
+        {inCart && !isBusy ? (
+          <Button type="button" className="h-11 w-full gap-1.5 sm:w-auto" onClick={goToCheckout}>
+            <ShoppingCart size={16} aria-hidden="true" /> Already in cart · Go to checkout
+          </Button>
+        ) : (
+          <Button type="button" className="h-11 w-full gap-1.5 sm:w-auto" disabled={!canProceed || isBusy || action.isPending || isAttaching || isPreparing} onClick={handleCheckout}>
+            {isBusy || isPreparing || isAttaching || action.isPending
+              ? <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+              : <ShoppingCart size={16} aria-hidden="true" />}
+            {isPreparing ? "Opening the workflow team's OrnaVerse item…" : isAttaching ? 'Logging in customer…' : action.isPending ? 'Saving…' : isBusy ? 'Opening checkout…' : 'Proceed to checkout'}
+          </Button>
+        )}
       </div>
     </div>
   );

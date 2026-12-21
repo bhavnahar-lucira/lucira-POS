@@ -43,6 +43,7 @@ export default function AddToCartButton({
   stockStatus = null,
   pricedItem = null,
   shopifyIds = null,
+  preferredPieceId = null,
   disabled = false,
   className,
   mode = 'cart',
@@ -102,6 +103,8 @@ export default function AddToCartButton({
       styleId:    product.style_id         ?? null,
       productUrl,
       attributes: fullAttributes,
+      // The exact piece picked on the product page — checkout bills it first (claimStockPieces).
+      ...(preferredPieceId != null && { preferredPieceIds: [preferredPieceId] }),
     }));
     tracker.trackEcommerce(GA_ECOMMERCE_EVENTS.ADD_TO_CART, EVENTS.CART_ITEM_ADDED, {
       currency: 'INR',

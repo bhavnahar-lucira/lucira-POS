@@ -126,6 +126,7 @@ export async function withResolvedAttributes(line) {
   const variant = await getComponentAttribute({
     base_item_id: line.base_item_id, item_group_id: line.item_group_id, type_id: line.type_id, sub_type_id: line.sub_type_id,
     collection_id: line.collection_id, brand_id: line.brand_id, super_type_id: line.super_type_id,
+    metal_id: line.metal_id,
     karat_id: metal.karat_id, metal_color_id: metal.metal_color_id,
   }).catch(() => null);
   if (!variant?.attribute_id) {

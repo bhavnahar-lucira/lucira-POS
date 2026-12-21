@@ -1,5 +1,8 @@
 export const TICKET_STATUS = {
   AWAITING_G2D:               'awaiting_g2d',
+  // The CAD team marked the estimate request "Not possible" (workflow panel status g2d_not_possible): the
+  // ticket / product is back with the store, at the request step, to revise and resubmit.
+  G2D_NOT_POSSIBLE:           'g2d_not_possible',
   G2D_SHARED:                 'g2d_shared',
   G2D_APPROVED:               'g2d_approved',
   AWAITING_CAD:               'awaiting_cad',
@@ -14,6 +17,7 @@ export const TICKET_STATUS = {
 
 export const TICKET_STATUS_LABELS = {
   awaiting_g2d:               'Awaiting estimate',
+  g2d_not_possible:           'Not possible – revise & resubmit',
   g2d_shared:                 'Estimate shared – customer to confirm',
   g2d_approved:               'Estimate approved – awaiting order confirmation',
   awaiting_cad:               'Awaiting CAD design',

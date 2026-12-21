@@ -2,7 +2,7 @@
 // names a single-product ticket uses at the top level, so the workflow panel writes the same fields per product.
 import { TICKET_STATUS, PANEL_STATE, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS, itemNumber } from './constants';
 import { ticketDesigns, g2dEstimates, itemView, itemStatus, requestedSpecs, canConfirmOrder, multiTicketStatus } from './normalize';
-import { claimFiles, historyEntry, getTodayGoldRate, commentEntry } from './server';
+import { claimFiles, historyEntry, getTodayGoldRate, commentEntry, resubmitFields } from './server';
 import { postUpstream } from '@/lib/reports/serverAccess';
 import { verifyAdvanceCredit } from './advanceCredit';
 
@@ -317,6 +317,42 @@ export async function buildMultiAction({ input, ticket, session, store, request,
         $push: {
           [P('reference_images')]: { $each: newImages },
           history: log('request_updated', changes, item.item_id),
+        },
+      },
+      arrayFilters,
+    };
+  }
+
+  if (input.action === 'resubmit_g2d') {
+    // The CAD team marked this product "Not possible": the store revises it and sends it back for an estimate.
+    if (status !== TICKET_STATUS.G2D_NOT_POSSIBLE) {
+      return fail('Only a product the CAD team marked "Not possible" can be resubmitted.');
+    }
+    if ((item.reference_images?.length ?? 0) + input.file_ids.length > TICKET_ITEM_MAX_FILES) {
+      return fail(`A product can have up to ${TICKET_ITEM_MAX_FILES} reference images.`, 400);
+    }
+    const requested = requestedSpecs(item);
+    const specChanges = Object.fromEntries(Object.entries(input.specs)
+      .filter(([key, value]) => JSON.stringify(requested[key] ?? null) !== JSON.stringify(value))
+      .map(([key, value]) => [key, { from: requested[key] ?? null, to: value }]));
+    const newImages = await claimFiles(request, input.file_ids, ticket.ticket_number);
+    if (!newImages) return fail('One or more uploaded files are invalid. Please re-upload.', 400);
+    const built = resubmitFields({ session, store, source: item, specChanges, remarks: input.remarks, newImages, now });
+    return {
+      filter: itemFilter(),
+      update: {
+        $set: {
+          ...Object.fromEntries(Object.entries(specChanges).map(([key, { to }]) => [P(`specs.${key}`), to])),
+          [P('requested_specs')]: input.specs,
+          ...Object.fromEntries(Object.entries(built.set).map(([key, value]) => [P(key), value])),
+          [P('updated_at')]: now,
+          [P('updatedAt')]: now,
+          updated_at: now,
+        },
+        $push: {
+          [P('reference_images')]: { $each: newImages },
+          [P('history')]: { ...built.history, item_id: item.item_id },
+          [P('timeline')]: built.timeline,
         },
       },
       arrayFilters,

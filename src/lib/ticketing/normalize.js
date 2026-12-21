@@ -63,6 +63,8 @@ export function effectiveStatus(ticket, designs = ticketDesigns(ticket), g2d = g
   if (ticket.status === TICKET_STATUS.CANCELLED) return TICKET_STATUS.CANCELLED;
   // Only an order the POS itself placed in OrnaVerse counts; the panel's own order_number is its manufacturing order.
   if (ticket.pos_order?.transaction_id) return TICKET_STATUS.ORDER_PLACED;
+  // Set by the workflow panel's "Not possible" (only at the estimate request); cleared by the store's resubmit.
+  if (ticket.status === TICKET_STATUS.G2D_NOT_POSSIBLE) return TICKET_STATUS.G2D_NOT_POSSIBLE;
   const design = designs[0];
   if (design) {
     if (!design.customer_decision) return TICKET_STATUS.AWAITING_CUSTOMER_FEEDBACK;
@@ -83,6 +85,22 @@ const historyUser = (h) => h.user ?? (h.author ? h.author.split(' · ')[0] : 'CA
 const normalizeHistoryEntry = (h) => (h.at && h.user ? h : { ...h, at: historyAt(h), user: historyUser(h) });
 
 const isBlank = (v) => v == null || v === '' || v === 'blank';
+
+/**
+ * The latest "Not possible" from the CAD team for a ticket / product: { reason, by, at, count }, or null.
+ * The panel keeps the reason on the record (not_possible_*) and logs a g2d_not_possible history entry.
+ */
+export function notPossibleInfo(ticket) {
+  const last = [...(ticket.history ?? [])].reverse().find((h) => h.action === 'g2d_not_possible');
+  const reason = ticket.not_possible_reason ?? last?.note ?? null;
+  if (!last && !reason) return null;
+  return {
+    reason,
+    by: last?.author ?? ticket.not_possible_by ?? 'CAD team',
+    at: last?.at ?? ticket.not_possible_at ?? null,
+    count: Number(ticket.not_possible_count) || 1,
+  };
+}
 
 /** G2D estimate rounds shared by the panel, newest first. */
 export function g2dEstimates(ticket) {
@@ -186,6 +204,7 @@ function toPublicItem(ticket, item) {
     requested_specs: requestedSpecs(item),
     reference_images: item.reference_images ?? [],
     status: effectiveStatus(view, designs, g2d, { requireConfirmation: true }),
+    not_possible: notPossibleInfo(item),
     panel_status: item.status ?? null,
     panel_status_label: item.status_label ?? null,
     designs,
@@ -204,7 +223,7 @@ function toPublicItem(ticket, item) {
 }
 
 const STAGE_ORDER = [
-  TICKET_STATUS.AWAITING_G2D, TICKET_STATUS.G2D_SHARED, TICKET_STATUS.G2D_APPROVED, TICKET_STATUS.AWAITING_CAD,
+  TICKET_STATUS.G2D_NOT_POSSIBLE, TICKET_STATUS.AWAITING_G2D, TICKET_STATUS.G2D_SHARED, TICKET_STATUS.G2D_APPROVED, TICKET_STATUS.AWAITING_CAD,
   TICKET_STATUS.AWAITING_CUSTOMER_FEEDBACK, TICKET_STATUS.AWAITING_FINAL, TICKET_STATUS.FINAL_RECEIVED,
 ];
 
@@ -288,6 +307,7 @@ function toPublicSingleTicket(ticket) {
   return {
     ...rest,
     status: effectiveStatus(ticket, designs, g2d),
+    not_possible: notPossibleInfo(ticket),
     designs,
     latest_design_label: designs[0]?.label ?? null,
     cad_remarks: ticket.cadRemarks ?? null,

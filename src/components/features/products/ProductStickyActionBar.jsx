@@ -51,6 +51,7 @@ export default function ProductStickyActionBar({
   primaryImage,
   pricedItem = null,
   shopifyIds = null,
+  preferredPieceId = null,
 }) {
   
   const effectiveUnitPrice        = madeToOrderQty > 0 ? masterUnitPrice        : unitPrice;
@@ -105,6 +106,7 @@ export default function ProductStickyActionBar({
               stockStatus={cartStockStatus}
               pricedItem={pricedItem}
               shopifyIds={shopifyIds}
+              preferredPieceId={madeToOrderQty > 0 && availableStock === 0 ? null : preferredPieceId}
               disabled={effectiveUnitPrice == null}
               className="w-full sm:w-auto"
             />

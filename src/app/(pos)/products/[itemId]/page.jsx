@@ -8,6 +8,8 @@ import { useReducedMotion } from 'motion/react';
 
 import { useProductDetail }     from '@/hooks/products/useProductDetail';
 import { useStockByStores }     from '@/hooks/products/useStockByStores';
+import { useStorePieces }       from '@/hooks/products/useStorePieces';
+import StorePiecePicker         from '@/components/features/products/StorePiecePicker';
 import { useDesignVariants }    from '@/hooks/products/useDesignVariants';
 import { useShopifyProductImages } from '@/hooks/products/useShopifyProductImages';
 import { useVariantPricing }    from '@/hooks/products/useVariantPricing';
@@ -97,6 +99,17 @@ function ProductDetailScreen() {
   // Checkout sells only unreserved stock-journal pieces, so that count — not the stock summary, which also
   // counts reserved pieces and can lag — decides what this page promises.
   const availableStock = claimablePieces ?? summaryStock;
+
+  // The pieces at this store: when there is more than one (single pieces, not bulk rows like gold coins) and at
+  // least one is free, staff pick the exact piece to bill — allocated ones are shown but can't be chosen.
+  const { pieces: storePieces } = useStorePieces(selectedVariant?.item_id ?? product?.item_id, activeStoreId);
+  const freePieces = storePieces.filter((p) => !p.is_allocated);
+  const showPiecePicker = storePieces.length > 1 && freePieces.length > 0
+    && storePieces.every((p) => !(p.pieces > 1));
+  const [chosenPieceId, setChosenPieceId] = useState(null);
+  const selectedPieceId = showPiecePicker
+    ? (freePieces.some((p) => p.stock_journal_id === chosenPieceId) ? chosenPieceId : freePieces[0].stock_journal_id)
+    : null;
   const hasUnclaimableStock = claimablePieces != null && claimablePieces < summaryStock;
   const unclaimablePieces = hasUnclaimableStock ? summaryStock - claimablePieces : 0;
 
@@ -181,7 +194,7 @@ function ProductDetailScreen() {
     isLoading: pricingLoading,
     isError:   pricingError,
     refetch:   refetchPricing,
-  } = useVariantPricing(activeItem ?? null);
+  } = useVariantPricing(activeItem ?? null, { pieceId: selectedPieceId });
 
   const numericUnitPrice = (livePricing?.sub_total ?? 0) > 0
     ? livePricing.sub_total
@@ -363,6 +376,15 @@ function ProductDetailScreen() {
             
             <ReservedForNote itemId={activeItem?.item_id} itemCode={activeItem?.item_code} />
 
+            {showPiecePicker && (
+              <StorePiecePicker
+                pieces={storePieces}
+                selectedId={selectedPieceId}
+                onSelect={setChosenPieceId}
+                storeName={activeStoreName}
+              />
+            )}
+
             {hasUnclaimableStock && (
               <div className="flex items-center gap-2.5 rounded-xl bg-status-made-order/10 border border-status-made-order/20 px-4 py-3">
                 <Info size={18} className="shrink-0 text-status-made-order" aria-hidden="true" />
@@ -521,6 +543,7 @@ function ProductDetailScreen() {
         primaryImage={activePrimaryImage}
         pricedItem={livePricing}
         shopifyIds={shopifyIds}
+        preferredPieceId={selectedPieceId}
       />
 
       <CustomizeSheet
