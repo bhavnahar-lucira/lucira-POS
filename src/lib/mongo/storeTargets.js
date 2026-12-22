@@ -5,7 +5,9 @@
 //   storeTargets               OWNED BY lucira-pos-admin — only read here.
 //                              { _id: "<YYYY-MM>|<companyId>", month, companyId, targets: { <metric>: number }, version, ... }
 //   schemeEnrollments_POS      this POS's copy of each store's OrnaVerse scheme enrolments, kept by
-//                              lib/targets/schemeSync.js so the dashboard never reads OrnaVerse.
+//                              lib/targets/schemeSync.js so the dashboard never reads OrnaVerse. Also the
+//                              source of other stores' Schemes figure in Reports → Sales Summary, since
+//                              OrnaVerse only reports it for the store a login is in.
 //   storeTargetProgress_POS    the last progress the POS worked out per store and month; the admin's
 //                              Targets page reads it, so both apps show the same numbers.
 
@@ -33,6 +35,17 @@ export async function getStoreTargets(month, companyId) {
   return doc?.targets ?? null;
 }
 
+const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000;
+
+/** YYYY-MM-DD in India time. OrnaVerse sends UTC ("2026-12-17T18:30:00.000Z" is 18 Dec in India). */
+function istDay(value) {
+  if (!value) return null;
+  const s = String(value);
+  if (!/(Z|[+-]\d{2}:?\d{2})$/.test(s)) return s.slice(0, 10);
+  const ms = Date.parse(s);
+  return Number.isNaN(ms) ? s.slice(0, 10) : new Date(ms + IST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
 /**
  * Replaces a store's copy of its scheme enrolments with OrnaVerse's current list.
  * @param {object[]} rows SchemeEnrollment/List entities for this store
@@ -48,8 +61,10 @@ export async function replaceStoreSchemeEnrollments(env, companyId, rows) {
       environment: env,
       companyId,
       enrollmentId: r.scheme_enrollment_id,
-      day: r.document_date ? String(r.document_date).slice(0, 10) : null,
+      day: istDay(r.document_date),
       schemeAmount: Number(r.scheme_amount) || 0,
+      // The booked value (instalment × tenure): what OrnaVerse's POS Dashboard reports as "Schemes".
+      totalAmount: Number(r.total_amount) || 0,
       cancelled: r.scheme_status === 0,
       updatedAt: now,
     }));
@@ -72,6 +87,20 @@ export async function sumStoreSchemeEnrollments(env, companyId, firstDay, lastDa
     { $group: { _id: null, count: { $sum: 1 }, value: { $sum: '$schemeAmount' } } },
   ]).toArray();
   return { count: row?.count ?? 0, value: row?.value ?? 0 };
+}
+
+/**
+ * Booked value of new (not cancelled) scheme enrolments per store between two YYYY-MM-DD days, inclusive —
+ * the same figure as OrnaVerse's POS Dashboard "Schemes", for any store.
+ * @returns {Promise<Map<number, number>>} companyId → value (stores with none are absent)
+ */
+export async function sumSchemeValueByStore(env, companyIds, firstDay, lastDay) {
+  const col = await schemes();
+  const rows = await col.aggregate([
+    { $match: { environment: env, companyId: { $in: companyIds }, cancelled: false, day: { $gte: firstDay, $lte: lastDay } } },
+    { $group: { _id: '$companyId', value: { $sum: '$totalAmount' } } },
+  ]).toArray();
+  return new Map(rows.map((r) => [r._id, r.value]));
 }
 
 /** Walk-ins at a store between two YYYY-MM-DD days, inclusive, from the crmVisits_POS copy. */

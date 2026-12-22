@@ -5,8 +5,15 @@ import EVENTS from './events';
 
 const SOURCE_PROPS = { utm_source: 'pos' };
 
-// WebEngage gets website/GTM-named events via trackWebEngage; only these POS-named ones still go as POS_Event.
-const WEBENGAGE_POS_EVENTS = new Set([EVENTS.WALKIN_RECORDED]);
+// WebEngage gets website/GTM-named events via trackWebEngage; only these POS-named ones still go as POS_Event,
+// tied to the attached customer's mobile (WebEngage cuid) — a scan with no customer attached is not sent.
+// POS_Event already uses all 25 text and 25 number attribute slots WebEngage allows, so a NEW property name is
+// silently dropped there: these events must only carry names that already have a column (see useBarcodeLookup).
+const WEBENGAGE_POS_EVENTS = new Set([
+  EVENTS.WALKIN_RECORDED,
+  EVENTS.BARCODE_SCANNED,
+  EVENTS.BARCODE_SCAN_FAILED,
+]);
 const sentOnce = new Set();
 const GUEST_ID = 'guest';
 
@@ -44,6 +51,16 @@ function getEventCache(key) {
 function setEventCache(key, events) {
   eventCaches.set(key, events);
   safeSet(key, events);
+}
+
+// Who a WebEngage event is for. A real mobile goes as userId (with the party id, so the server can keep it
+// for later visits). A masked one ("******9991", what store logins see) can't be a WebEngage id, so the
+// server gets the party id plus the masked number and looks the real one up itself — the browser never has it.
+function webengageIdentity(session) {
+  if (!session?.customerId) return null;
+  if (session.webengageUserId) return { userId: session.webengageUserId, customerId: session.customerId };
+  if (!session.customerMobile) return null;
+  return { customerId: session.customerId, mobileHint: String(session.customerMobile), customerName: session.customerName ?? undefined };
 }
 
 function safeGet(key) {
@@ -111,8 +128,9 @@ const tracker = {
     safeSet(SESSION_KEY, session);
     setEventCache(EVENTS_KEY, []);
     
-    if (webengageUserId) {
-      upsertWebEngageUserServer({ userId: webengageUserId, customerName, customerMobile });
+    const identity = webengageIdentity(session);
+    if (identity) {
+      upsertWebEngageUserServer({ ...identity, customerName, customerMobile: webengageUserId ?? undefined });
     }
 
     this.track(EVENTS.SESSION_START, {
@@ -163,10 +181,10 @@ const tracker = {
     }));
     
     // Guest (no customer attached) → skip WebEngage, unless the caller names the person (walk-in).
-    const webengageUserId = identityMobile
-      ? toE164India(identityMobile)
-      : (session?.customerId ? session.webengageUserId : null);
-    if (webengageUserId && WEBENGAGE_POS_EVENTS.has(eventName)) {
+    const identity = identityMobile
+      ? (toE164India(identityMobile) ? { userId: toE164India(identityMobile) } : null)
+      : webengageIdentity(session);
+    if (identity && WEBENGAGE_POS_EVENTS.has(eventName)) {
       const payload = omitUndefined({
         timestamp,
         session_id:      session?.sessionId,
@@ -177,27 +195,28 @@ const tracker = {
         ...properties,
         ...omitNullish(webengageExtra),
       });
-      if (payload.customer_mobile) payload.customer_mobile = toE164India(payload.customer_mobile);
-      sendToWebEngageServer(eventName, payload, { userId: webengageUserId });
+      // A masked number becomes undefined here; the server fills the real one in (see webengageIdentity).
+      payload.customer_mobile = toE164India(payload.customer_mobile) ?? undefined;
+      sendToWebEngageServer(eventName, payload, identity);
     }
   },
 
   trackWebEngage(eventName, eventData = {}, { identityMobile, onceKey } = {}) {
     if (typeof window === 'undefined') return;
     const session = this.getSession();
-    const userId = identityMobile
-      ? toE164India(identityMobile)
-      : (session?.customerId ? session.webengageUserId : null);
-    if (!userId) return;
+    const identity = identityMobile
+      ? (toE164India(identityMobile) ? { userId: toE164India(identityMobile) } : null)
+      : webengageIdentity(session);
+    if (!identity) return;
     if (onceKey) {
-      const key = `${userId}|${eventName}|${onceKey}`;
+      const key = `${identity.userId ?? `party:${identity.customerId}`}|${eventName}|${onceKey}`;
       if (sentOnce.has(key)) return;
       sentOnce.add(key);
     }
     // One attribute only: WebEngage caps attributes per event name and productView's schema is already full.
     const tagged = { ...eventData, source: 'POS' };
     logEvent(eventName, tagged);
-    sendToWebEngageServer(eventName, tagged, { userId });
+    sendToWebEngageServer(eventName, tagged, identity);
   },
 
   trackAgent(eventName, properties = {}) {

@@ -4,9 +4,10 @@
 //   - Every number is read from this POS's own Mongo copies; nothing here waits on OrnaVerse.
 //   - Each store's answer is worked out once and shared by all its terminals for CACHE_MS; concurrent
 //     requests share the one computation in flight.
-//   - A store with no targets costs one indexed Mongo read and starts no sync at all.
-//   - Walk-in and scheme copies are refreshed after the response, through the existing sync slots and the
-//     server-wide background limit, only for metrics that have a target.
+//   - A store with no targets costs one indexed Mongo read; the only sync it starts is its scheme copy.
+//   - Walk-in copies are refreshed after the response, through the existing sync slots and the server-wide
+//     background limit, only when walk-ins have a target. The scheme copy is refreshed the same way for every
+//     store (at most once per 15 minutes): Reports → Sales Summary reads it for stores other than the login's.
 import { TARGET_METRICS, istMonth } from '@/constants/storeTargets';
 import { getStoreTargets, countStoreWalkIns, sumStoreSchemeEnrollments, saveTargetProgress } from '@/lib/mongo/storeTargets';
 import { sumStoreSales } from '@/lib/mongo/buyerPurchases';
@@ -19,7 +20,13 @@ const cache = (globalThis.__posTargetProgressCache ??= new Map()); // key -> { a
 const isTarget = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 
 async function compute(session, companyId, period) {
-  const targets = await getStoreTargets(period.month, companyId);
+  const [targets, schemeSync] = await Promise.all([
+    getStoreTargets(period.month, companyId),
+    refreshStoreSchemes(session, companyId).catch((err) => {
+      console.error('[targets/progress] scheme refresh', err?.message);
+      return null;
+    }),
+  ]);
   const wanted = TARGET_METRICS.filter((m) => isTarget(targets?.[m.key]));
   const base = { month: period.month, day: period.day, daysInMonth: period.daysInMonth };
   if (!wanted.length) return { ...base, metrics: [], computedAt: new Date().toISOString() };
@@ -27,12 +34,11 @@ async function compute(session, companyId, period) {
   const want = (key) => wanted.some((m) => m.key === key);
   const wantSchemes = want('schemeEnrollments') || want('schemeValue');
 
-  const [sales, walkIns, walkInSync, schemes, schemeSync] = await Promise.all([
+  const [sales, walkIns, walkInSync, schemes] = await Promise.all([
     want('salesRevenue') ? sumStoreSales(companyId, period.from, period.to) : null,
     want('walkIns') ? countStoreWalkIns(session.env, companyId, period.firstDay, period.lastDay) : null,
     want('walkIns') ? refreshStoreVisits(session, companyId) : null,
     wantSchemes ? sumStoreSchemeEnrollments(session.env, companyId, period.firstDay, period.lastDay) : null,
-    wantSchemes ? refreshStoreSchemes(session, companyId) : null,
   ]);
 
   const actualOf = {

@@ -11,12 +11,12 @@ export async function GET(request) {
   }
 
   try {
-    const items = await listAnnouncementsForUser({
+    const result = await listAnnouncementsForUser({
       env: session.env,
       companyId: session.companyId ?? null,
       username: session.username,
     });
-    return Response.json({ items }, { headers: { 'Cache-Control': 'no-store' } });
+    return Response.json(result, { headers: { 'Cache-Control': 'no-store' } }); // { items, nextStartAt, serverTime }
   } catch (err) {
     console.error('[api/announcements] GET', err);
     return Response.json({ error: 'Failed to load announcements' }, { status: 500 });

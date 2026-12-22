@@ -13,6 +13,12 @@ import { useCustomerSession } from '@/hooks/customer/useCustomerSession';
  * @param {{ storeId: number|null, partyId?: number|null }} params
  * @returns {{ handleBarcodeDetected: (code: string) => Promise<void> }}
  */
+// Scan events also go to WebEngage as POS_Event (when a customer is attached), where every attribute slot is
+// already taken — so only property names that already have a column are used for the scan itself:
+//   item_code → s11, item_name → s16, item_id (from itemId) → n9, path → s2; store_id → n4 is added by the tracker.
+// A failed scan has no item, so item_code carries the code that was scanned. `code` stays for Google Analytics.
+const scanPath = () => (typeof window !== 'undefined' ? window.location.pathname : null);
+
 export function useBarcodeLookup({ storeId, partyId: partyIdOverride = null }) {
   const router = useRouter();
   const { customerId: attachedCustomerId } = useCustomerSession();
@@ -26,7 +32,13 @@ export function useBarcodeLookup({ storeId, partyId: partyIdOverride = null }) {
       const skuResponse = await getStockPieceBySku({ sku: trimmed, companyId: storeId });
       const skuMatch = skuResponse.data?.Entities?.[0];
       if (skuMatch?.item_id) {
-        tracker.track(EVENTS.BARCODE_SCANNED, { code: trimmed, itemId: skuMatch.item_id });
+        tracker.track(EVENTS.BARCODE_SCANNED, {
+          code:      trimmed,
+          itemId:    skuMatch.item_id,
+          item_code: skuMatch.item_code ?? trimmed,
+          item_name: skuMatch.item_name ?? null,
+          path:      scanPath(),
+        });
         createItemEnquiry({
           itemId:          skuMatch.item_id,
           itemAttributeId: skuMatch.item_attribute_id,
@@ -60,11 +72,11 @@ export function useBarcodeLookup({ storeId, partyId: partyIdOverride = null }) {
         return;
       }
 
-      tracker.track(EVENTS.BARCODE_SCAN_FAILED, { code: trimmed });
+      tracker.track(EVENTS.BARCODE_SCAN_FAILED, { code: trimmed, item_code: trimmed, path: scanPath() });
       toast.error(`No product found for scanned code "${trimmed}".`);
     } catch (err) {
       console.error('[BarcodeScanner] sku lookup request failed', { sku: trimmed, err });
-      tracker.track(EVENTS.BARCODE_SCAN_FAILED, { code: trimmed });
+      tracker.track(EVENTS.BARCODE_SCAN_FAILED, { code: trimmed, item_code: trimmed, path: scanPath() });
       toast.error('Could not look up the scanned barcode. Please try again.');
     }
   }, [storeId, partyId, router]);

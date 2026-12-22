@@ -195,7 +195,7 @@ export function useTicketCartHandoff(ticket, lookups) {
     for (const stale of staleLines) {
       dispatch(removeItem({
         itemId: stale.itemId, sizeId: stale.sizeId, styleId: stale.styleId,
-        freeGiftPromoCode: stale.freeGiftPromoCode ?? null, customLineId: stale.customLineId,
+        freeGiftPromoCode: stale.freeGiftPromoCode ?? null, customLineId: stale.customLineId, keepOffers: true,
       }));
     }
     if (staleLines.length) toast.info('An earlier custom order line was removed from the cart.');

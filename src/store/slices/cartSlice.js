@@ -59,6 +59,18 @@ const recalculateTotals = (state) => {
   state.total = +(state.subtotal + state.taxAmount).toFixed(2);
 };
 
+// An offer is applied for the products in the cart. Once the last paid line is removed, the offers
+// and their free-gift lines go too: kept, an emptied cart held them out of sight and they applied
+// again to the next product added (reproduced 2026-12-22: DIADIS30 applied on KR104943A, the line
+// removed, then KR107303 added came back discounted). Never while billing an order: those are the
+// order's own offers (fromOrder, see useCarryOverOrderPromos) and its lines can't be removed anyway.
+const dropOffersIfNoPaidLines = (state) => {
+  if (state.fulfillmentOrderId) return;
+  if (state.items.some((item) => item.freeGiftPromoCode == null)) return;
+  state.items = [];
+  state.appliedPromos = [];
+};
+
 const cartSlice = createSlice({
   name: 'cart',
   initialState,
@@ -134,8 +146,10 @@ const cartSlice = createSlice({
     // dropped the WHOLE line — the other row's "different" portion was
     // never a separate entry to begin with. Omitting `quantity` (every
     // pre-existing caller) keeps deleting the whole line, unchanged.
+    // `keepOffers` — the ticket panel swaps a stale custom line for a fresh one, so the cart is
+    // only empty for a moment; its offers stay exactly as before.
     removeItem: (state, action) => {
-      const { itemId, sizeId, styleId, quantity, freeGiftPromoCode = null, customLineId = null } = action.payload;
+      const { itemId, sizeId, styleId, quantity, freeGiftPromoCode = null, customLineId = null, keepOffers = false } = action.payload;
       // Matching on freeGiftPromoCode too (not just itemId/sizeId/styleId) —
       // same reasoning as addItem above: a real paid line and a promo's
       // free-gift line can genuinely share every other field, and without
@@ -155,6 +169,7 @@ const cartSlice = createSlice({
       } else {
         state.items = state.items.filter((item) => item !== match);
       }
+      if (!keepOffers) dropOffersIfNoPaidLines(state);
       recalculateTotals(state);
     },
 
@@ -168,6 +183,7 @@ const cartSlice = createSlice({
           (i) => !(i.itemId === itemId && i.sizeId === sizeId && i.styleId === styleId
             && (i.freeGiftPromoCode ?? null) === freeGiftPromoCode && (i.customLineId ?? null) === customLineId)
         );
+        dropOffersIfNoPaidLines(state);
         recalculateTotals(state);
         return;
       }

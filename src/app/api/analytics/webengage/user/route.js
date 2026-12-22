@@ -1,6 +1,8 @@
 import { getSessionFromRequest } from '@/lib/ornaverse/session';
 import { upsertWebEngageUser } from '@/lib/analytics/webengageServer';
 import { checkRateLimit } from '@/lib/security/rateLimit';
+import { toE164India } from '@/lib/analytics/phoneFormat';
+import { resolveCustomerMobile, rememberCustomerMobile, toPartyId } from '@/lib/analytics/customerMobileResolver';
 
 // SECURITY (2026-10-19): no limit on how many distinct userIds one session
 // could overwrite a WebEngage profile (name/phone/email) for — companion fix
@@ -30,11 +32,25 @@ export async function POST(request) {
     return Response.json({ ok: false, error: 'invalid_json' }, { status: 400 });
   }
 
-  const { userId, anonymousId } = payload ?? {};
+  const { anonymousId, customerId, mobileHint, customerName } = payload ?? {};
+  const partyId = toPartyId(customerId);
+  let userId = toE164India(payload?.userId);
+  // Store logins see a masked mobile: the real one is looked up here and never returned (see the events route).
+  if (!userId && partyId) {
+    userId = await resolveCustomerMobile(session, {
+      partyId,
+      mobileHint:   typeof mobileHint === 'string' ? mobileHint.slice(0, 20) : null,
+      customerName: typeof customerName === 'string' ? customerName.slice(0, 120) : null,
+    });
+    if (!userId) return Response.json({ ok: false, error: 'customer_mobile_not_found' }, { status: 404 });
+  } else if (userId && partyId) {
+    await rememberCustomerMobile(session, { partyId, mobile: userId });
+  }
   if (!userId && !anonymousId) {
     return Response.json({ ok: false, error: 'identity_required' }, { status: 400 });
   }
 
-  const result = await upsertWebEngageUser(payload);
+  const { customerId: _id, mobileHint: _hint, ...fields } = payload;
+  const result = await upsertWebEngageUser({ ...fields, userId, customerMobile: userId ?? fields.customerMobile });
   return Response.json(result, { status: result.ok ? 200 : 502 });
 }

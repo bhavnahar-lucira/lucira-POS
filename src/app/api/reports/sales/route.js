@@ -8,6 +8,8 @@ import { countBills } from '@/lib/reports/billCounts';
 import { salesPersonDocumentTotals, salesPersonSalesDetails, listAllSalesForRepeatReport } from '@/lib/mongo/buyerPurchases';
 import { syncStoreInBackground, fetchVisits } from '@/lib/nonBuyers/server';
 import { deriveRepeatCustomers } from '@/lib/reports/repeatCustomers';
+import { sumSchemeValueByStore } from '@/lib/mongo/storeTargets';
+import { refreshStoreSchemes, schemeSyncTimes } from '@/lib/targets/schemeSync';
 
 export const maxDuration = 60;
 
@@ -248,6 +250,43 @@ function summarizeSalesDocs(docs = []) {
   };
 }
 
+// OrnaVerse's POS Dashboard reports "Schemes" (the booked value of scheme enrolments made in the range — matched
+// to the rupee against OrnaVerse's own enrolments, 2026-12-22) only for the store the login is in, even for
+// super admins and whichever company_ids are sent. That store keeps OrnaVerse's own figure; every other store's
+// comes from this POS's copy of its enrolments, which each store's own POS keeps fresh (lib/targets/schemeSync.js).
+// value null: that store's copy has never synced, so its figure is unknown — not zero.
+async function schemesByStore(session, companyIds, fromDate, toDate, loginScheme) {
+  const login = session.companyId == null ? null : Number(session.companyId);
+  if (login != null && companyIds.includes(login)) {
+    refreshStoreSchemes(session, session.companyId).catch((err) => console.error('[api/reports/sales] scheme refresh', err?.message));
+  }
+  const others = companyIds.filter((id) => id !== login);
+  const [sums, synced] = others.length
+    ? await Promise.all([
+      sumSchemeValueByStore(session.env, others, fromDate, toDate),
+      schemeSyncTimes(session.env, others),
+    ]).catch((err) => {
+      console.error('[api/reports/sales] scheme copy read failed', err?.message);
+      return [new Map(), new Map()];
+    })
+    : [new Map(), new Map()];
+  return new Map(companyIds.map((id) => {
+    if (id === login) return [id, { value: Number(loginScheme) || 0, syncedAt: null }];
+    if (!synced.has(id)) return [id, { value: null, syncedAt: null }];
+    return [id, { value: sums.get(id) ?? 0, syncedAt: synced.get(id).toISOString() }];
+  }));
+}
+
+function schemeTotals(byStore) {
+  const known = [...byStore.values()].filter((s) => s.value != null);
+  const synced = known.map((s) => s.syncedAt).filter(Boolean).sort();
+  return {
+    scheme: known.length ? known.reduce((t, s) => t + s.value, 0) : null,
+    scheme_missing_stores: byStore.size - known.length,
+    scheme_oldest_sync: synced[0] ?? null,
+  };
+}
+
 // Every report's rows are filtered here to the requested stores, so the browser
 // never receives another store's data (SKU Velocity ignores company_ids upstream).
 const REPORTS = {
@@ -265,10 +304,12 @@ const REPORTS = {
     ]);
     const allowed = new Set(companyIds);
     const orderNos = new Set((orders?.Entities ?? []).filter((r) => allowed.has(r.company_id)).map((r) => r.document_no));
-    return { data: data && { ...data, new_mto_count: orderNos.size } };
+    if (!data) return { data };
+    const schemes = await schemesByStore(session, companyIds, fromDate, toDate, data.scheme);
+    return { data: { ...data, ...schemeTotals(schemes), new_mto_count: orderNos.size } };
   },
 
-  // One POS Dashboard call per store; OrnaVerse's Schemes figure only ever covers the login's current store.
+  // One POS Dashboard call per store; Schemes per store come from schemesByStore (see above).
   async summaryStores(session, { companyIds, fromDate, toDate }) {
     const [perStore, orders] = await Promise.all([
       mapLimited(companyIds, (companyId) => postUpstream(session, API.REPORTS.POS_DASHBOARD, {
@@ -281,11 +322,15 @@ const REPORTS = {
     ]);
     const orderNos = new Map(companyIds.map((id) => [id, new Set()]));
     for (const row of orders?.Entities ?? []) orderNos.get(row.company_id)?.add(row.document_no);
-    const fields = ['total_sales_amount', 'total_order_amount', 'mto_orders', 'mto_sales', 'rts_and_mto', 'returns', 'pending_mto', 'total_urd', 'scheme'];
+    const fields = ['total_sales_amount', 'total_order_amount', 'mto_orders', 'mto_sales', 'rts_and_mto', 'returns', 'pending_mto', 'total_urd'];
+    const loginIndex = companyIds.indexOf(Number(session.companyId));
+    const schemes = await schemesByStore(session, companyIds, fromDate, toDate, perStore[loginIndex]?.scheme);
     return {
       rows: companyIds.map((companyId, i) => ({
         company_id: companyId,
         ...Object.fromEntries(fields.map((f) => [f, perStore[i]?.[f] ?? 0])),
+        scheme: schemes.get(companyId).value,
+        scheme_synced_at: schemes.get(companyId).syncedAt,
         new_mto_count: orderNos.get(companyId).size,
       })),
     };

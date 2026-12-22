@@ -196,6 +196,12 @@ export async function readSyncSlot(id) {
   return (await getDb()).collection(SYNC_STATE).findOne({ _id: id });
 }
 
+/** Several sync slots in one read. @returns {Promise<Map<string, object>>} id → slot */
+export async function readSyncSlots(ids) {
+  const docs = await (await getDb()).collection(SYNC_STATE).find({ _id: { $in: ids } }).toArray();
+  return new Map(docs.map((d) => [d._id, d]));
+}
+
 // A bill saved at checkout can carry documentDate = IST wall-clock time written as UTC (5h30m late)
 // until the OrnaVerse sync rewrites it; such a bill's documentDate sits exactly 5h30m after createdAt.
 // Same rule as lucira-pos-admin's lib/sales.js billTime().

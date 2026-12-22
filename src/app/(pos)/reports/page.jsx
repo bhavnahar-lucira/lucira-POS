@@ -226,8 +226,16 @@ function buildSummaryKpis(data, bills) {
     { label: 'Return/Exchange', value: data.returns },
     { label: 'Pending MTO', value: data.pending_mto },
     { label: 'Total URD', value: data.total_urd },
-    { label: 'Schemes', value: data.scheme },
+    { label: 'Schemes', value: data.scheme, orDash: true, note: schemeNote(data) },
   ];
+}
+
+// Other stores' Schemes come from each store's own POS (synced every 15 min while it's in use); a store whose
+// POS hasn't synced yet has no figure, so say so instead of letting the total look complete.
+function schemeNote(data) {
+  const missing = data.scheme_missing_stores ?? 0;
+  if (missing > 0) return `${plural(missing, 'store')} not synced yet`;
+  return undefined;
 }
 
 const SUMMARY_NOTES = [
@@ -239,7 +247,7 @@ const SUMMARY_NOTES = [
   ['Total Sales', 'OrnaVerse’s own figure: RTS / MTO + New MTO − Return/Exchange, so it mixes amounts with and without GST.'],
   ['Bills', 'Every posted invoice counts as a bill, the same as OrnaVerse — including a ₹0 bill issued only for a free gift. A bill with both order and in-stock items counts under both MTO and RTS, so MTO + RTS bills can exceed Total Bills.'],
   ['Pending MTO', 'All open orders, not limited to the date range.'],
-  ['Schemes', 'OrnaVerse reports this only for the store you’re logged into.'],
+  ['Schemes', 'Booked value of new scheme enrolments in the range (instalment × tenure), cancelled ones excluded. Your logged-in store’s figure is live from OrnaVerse; other stores’ come from each store’s own POS, refreshed every 15 minutes while it’s in use. “—” means that store’s POS hasn’t synced its schemes yet.'],
 ];
 
 function billCountTrend(k, billsState) {
@@ -290,7 +298,7 @@ function StoreSummaryTable({ rows, isLoading, isError, onRetry, tableKey }) {
         emptyMessage="No store data for this range."
       />
       <p className="text-xs text-muted-foreground">
-        Closed MTO and RTS per store can add up slightly differently from the cards above: an order booked at one store and billed at another counts as Closed MTO only when both stores are selected. OrnaVerse reports Schemes only for the store you&rsquo;re logged into.
+        Closed MTO and RTS per store can add up slightly differently from the cards above: an order booked at one store and billed at another counts as Closed MTO only when both stores are selected. Schemes for stores other than yours are refreshed from each store&rsquo;s own POS every 15 minutes while it&rsquo;s in use; &ldquo;—&rdquo; means not synced yet.
       </p>
     </div>
   );
@@ -317,7 +325,12 @@ function SalesSummaryTab({ data, isLoading, isError, onRetry, billsState, storeT
       <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
         <TotalBillsCard bills={billsState.data} isLoading={billsState.isLoading} isError={billsState.isError} />
         {kpis.map((k) => (
-          <KPICard key={k.label} label={k.label} value={formatAmount(k.value)} trend={billCountTrend(k, billsState)} />
+          <KPICard
+            key={k.label}
+            label={k.label}
+            value={k.orDash ? formatAmountOrDash(k.value) : formatAmount(k.value)}
+            trend={k.note ? { type: 'neutral', text: k.note } : billCountTrend(k, billsState)}
+          />
         ))}
       </div>
 

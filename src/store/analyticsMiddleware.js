@@ -4,10 +4,20 @@
 // than one call site (useCustomerSession.js and useCart.js), so catching
 // them here guarantees every dispatch is tracked exactly once.
 
+import { REHYDRATE } from 'redux-persist';
 import tracker from '@/lib/analytics/tracker';
 import EVENTS, { WEBENGAGE_EVENTS } from '@/lib/analytics/events';
 import { buildRemoveFromCartData, buildViewCartData, buildUserEventData, cartItemsToCheckoutItems } from '@/lib/analytics/webengageEvents';
 import { getPromotionDiscountType } from '@/lib/normalizers/promotion';
+import { isMaskedValue } from '@/lib/normalizers/customer';
+
+// OrnaVerse masks customerMobile ("******9991") for store (non-admin) logins, and WebEngage keys a
+// customer on their real mobile. The cart keeps the full number staff typed (mobile search / new
+// customer) as customerContactMobile; prefer that, then an unmasked customerMobile. With neither, the
+// tracker sends the masked number and the server looks the real one up (customerMobileResolver.js).
+function realMobile(...candidates) {
+  return candidates.find((m) => m && !isMaskedValue(String(m))) ?? null;
+}
 
 // Looks up the full cart line (with its `attributes`) from the pre-dispatch cart,
 // since the reducer has already applied add/remove/qty changes by the time this
@@ -28,9 +38,31 @@ export const analyticsMiddleware = (store) => (next) => (action) => {
   const result = next(action);
 
   switch (action.type) {
+    // The attached customer survives a closed tab (redux-persist → localStorage) but the tracker session
+    // lives in sessionStorage and doesn't, which left every later event for that customer unsent.
+    // Restart it quietly — no login event, the customer didn't log in again.
+    case REHYDRATE: {
+      const cart = action.payload?.cart;
+      if (!cart?.customerId || !action.payload?.auth?.isAuthenticated) break;
+      if (tracker.getSession()?.customerId === cart.customerId) break;
+      const state = store.getState();
+      tracker.startSession({
+        customerId:     cart.customerId,
+        customerName:   cart.customerName,
+        customerMobile: realMobile(cart.customerContactMobile, cart.customerMobile) ?? cart.customerMobile,
+        agentUsername:  state.auth?.user?.username ?? null,
+        storeId:        state.store?.activeStoreId   ?? null,
+        storeName:      state.store?.activeStoreName ?? null,
+        storeCode:      state.store?.activeStoreCode ?? null,
+      });
+      break;
+    }
+
     case 'cart/attachCustomer': {
       const state = store.getState();
-      const { customerId, customerName, customerMobile } = action.payload;
+      const { customerId, customerName } = action.payload;
+      const customerMobile = realMobile(state.cart?.customerContactMobile, action.payload.customerMobile)
+        ?? action.payload.customerMobile;
       tracker.startSession({
         customerId,
         customerName,
@@ -45,11 +77,13 @@ export const analyticsMiddleware = (store) => (next) => (action) => {
     }
 
     case 'cart/detachCustomer': {
-      if (preCart?.customerMobile) {
+      // Still inside the tracker session here, so with no real number the session's party id is used.
+      const outgoingMobile = realMobile(preCart?.customerContactMobile, preCart?.customerMobile);
+      if (preCart?.customerId) {
         tracker.trackWebEngage(
           WEBENGAGE_EVENTS.LOGOUT,
-          buildUserEventData({ mobile: preCart.customerMobile, name: preCart.customerName }),
-          { identityMobile: preCart.customerMobile },
+          buildUserEventData({ mobile: outgoingMobile, name: preCart.customerName }),
+          outgoingMobile ? { identityMobile: outgoingMobile } : {},
         );
       }
       tracker.endSession('manual');
