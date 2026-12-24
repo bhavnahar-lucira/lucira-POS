@@ -90,17 +90,36 @@ export async function sumStoreSchemeEnrollments(env, companyId, firstDay, lastDa
 }
 
 /**
- * Booked value of new (not cancelled) scheme enrolments per store between two YYYY-MM-DD days, inclusive —
- * the same figure as OrnaVerse's POS Dashboard "Schemes", for any store.
- * @returns {Promise<Map<number, number>>} companyId → value (stores with none are absent)
+ * Booked value and number of new (not cancelled) scheme enrolments per store between two YYYY-MM-DD days,
+ * inclusive — the value is the same figure as OrnaVerse's POS Dashboard "Schemes", for any store.
+ * @returns {Promise<Map<number, {value: number, count: number}>>} companyId → totals (stores with none are absent)
  */
-export async function sumSchemeValueByStore(env, companyIds, firstDay, lastDay) {
+export async function sumSchemesByStore(env, companyIds, firstDay, lastDay) {
   const col = await schemes();
   const rows = await col.aggregate([
     { $match: { environment: env, companyId: { $in: companyIds }, cancelled: false, day: { $gte: firstDay, $lte: lastDay } } },
-    { $group: { _id: '$companyId', value: { $sum: '$totalAmount' } } },
+    { $group: { _id: '$companyId', value: { $sum: '$totalAmount' }, count: { $sum: 1 } } },
   ]).toArray();
-  return new Map(rows.map((r) => [r._id, r.value]));
+  return new Map(rows.map((r) => [r._id, { value: r.value, count: r.count }]));
+}
+
+/**
+ * Scheme enrolments from a live SchemeEnrollment/List that count for a store and date range: the same rule
+ * replaceStoreSchemeEnrollments + sumSchemesByStore apply to the copy (India-time enrolment day, cancelled
+ * ones left out), so a live figure and a copied one always agree.
+ */
+export function countSchemeEnrollments(rows, companyId, firstDay, lastDay) {
+  let count = 0;
+  let value = 0;
+  for (const r of rows ?? []) {
+    if (r?.scheme_enrollment_id == null || (r.company_id != null && r.company_id !== companyId)) continue;
+    if (r.scheme_status === 0) continue;
+    const day = istDay(r.document_date);
+    if (!day || day < firstDay || day > lastDay) continue;
+    count += 1;
+    value += Number(r.total_amount) || 0;
+  }
+  return { count, value };
 }
 
 /** Walk-ins at a store between two YYYY-MM-DD days, inclusive, from the crmVisits_POS copy. */

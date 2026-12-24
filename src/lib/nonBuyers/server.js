@@ -5,10 +5,10 @@ import { after } from 'next/server';
 
 import { postUpstream, getUserStoresCached } from '@/lib/reports/serverAccess';
 import { listStoreSales } from '@/lib/mongo/buyerPurchases';
-import { unmaskVisitMobiles } from '@/lib/mongo/leadMobiles';
+import { unmaskVisitMobiles, maskedLeadIds, rememberLeadMobiles } from '@/lib/mongo/leadMobiles';
 import { runStoreSyncIfDue } from '@/lib/buyers/storeSync';
 import { loadStoreVisits } from './visitSync';
-import { normalizeCrmVisit } from '@/lib/normalizers/customer';
+import { normalizeCrmVisit, normalizeCrmLead, isMaskedValue } from '@/lib/normalizers/customer';
 import { deriveNonBuyers } from './deriveNonBuyers';
 import { RECENCY_OPTIONS, VISIT_FREQUENCY_OPTIONS, matchesBand, daysSince } from '@/lib/buyers/buyerFilters';
 import API from '@/constants/apiEndpoints';
@@ -18,11 +18,15 @@ const VISIT_PAGE_SIZE = 200;
 const MAX_VISIT_PAGES = 100;
 const RESULT_TTL_MS = 2 * 60 * 1000;
 const SYNC_CHECK_MS = 15 * 60 * 1000;
+const BACKFILL_CHUNK = 500;
+const BACKFILL_MAX = 2000;
+const BACKFILL_RETRY_MS = 6 * 60 * 60 * 1000;
 
 // shortcut: in-memory per server instance, so another instance may recompute once; move to a shared
 // store if Non-Buyers ever runs on many instances under heavy use.
 const results = new Map();
 const lastSyncAt = new Map();
+const backfillTriedAt = new Map(); // CRM lead id → when an admin view last asked OrnaVerse for its full number
 
 const dayOf = (value) => (value ? String(value).slice(0, 10) : null);
 
@@ -48,6 +52,34 @@ export async function fetchVisits(session, companyId, fromDate) {
     if (batch.length < VISIT_PAGE_SIZE || (dayOf(batch.at(-1)?.date) ?? '') < stopBefore) break;
   }
   return rows;
+}
+
+/**
+ * Admin sessions only (OrnaVerse shows them full CRM numbers): reads the full mobile of visitors still masked
+ * in the POS DB copy, by CRM lead id, and saves them so store staff see them too. A lead OrnaVerse has no full
+ * number for isn't asked again for a while. Never fails the page. Returns whether anything was saved.
+ */
+async function backfillLeadMobiles(session, leadIds) {
+  const now = Date.now();
+  const ids = leadIds.filter((id) => now - (backfillTriedAt.get(id) ?? 0) > BACKFILL_RETRY_MS).slice(0, BACKFILL_MAX);
+  if (!ids.length) return false;
+  for (const id of ids) backfillTriedAt.set(id, now);
+  try {
+    const leads = [];
+    for (let i = 0; i < ids.length; i += BACKFILL_CHUNK) {
+      const chunk = ids.slice(i, i + BACKFILL_CHUNK);
+      const res = await postUpstream(session, API.CRM.CUSTOMER_LIST, { Take: 0, Criteria: [['customer_id'], 'in', [chunk]] });
+      leads.push(...(res?.Entities ?? []).map(normalizeCrmLead).filter(Boolean));
+    }
+    const full = leads.filter((l) => l.mobile && !isMaskedValue(l.mobile));
+    if (!full.length) return false;
+    await rememberLeadMobiles(session.env, full);
+    return true;
+  } catch (err) {
+    for (const id of ids) backfillTriedAt.delete(id);
+    console.error('[nonBuyers] backfill lead mobiles', err?.message);
+    return false;
+  }
 }
 
 /** A POS DB sale in the shape deriveNonBuyers indexes (the same fields the orders list used to give it). */
@@ -101,10 +133,12 @@ export async function getNonBuyers({ session, companyId, fromDate = '', toDate =
     listStoreSales(companyId),
   ]);
   const normalized = visits.map(normalizeCrmVisit).filter(Boolean);
-  const unmasked = await unmaskVisitMobiles(session.env, normalized).catch((err) => {
+  const unmask = () => unmaskVisitMobiles(session.env, normalized).catch((err) => {
     console.error('[nonBuyers] unmask mobiles', err?.message);
     return normalized;
   });
+  let unmasked = await unmask();
+  if (session.isSuperAdmin && await backfillLeadMobiles(session, maskedLeadIds(unmasked))) unmasked = await unmask();
   const rows = deriveNonBuyers({
     visits: unmasked,
     documents: sales.map(toMatchingDocument),

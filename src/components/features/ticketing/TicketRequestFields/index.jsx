@@ -63,7 +63,7 @@ const uniqueNames = (items, key) => [...new Set(items.map((i) => i[key]).filter(
  * "update request" dialog. `files` holds newly uploaded files ({ id, url, file_name, type }).
  */
 export default function TicketRequestFields({
-  specs, onSpecsChange, files, onFilesChange, existingFileCount = 0, requireFiles, maxFiles = TICKET_MAX_FILES, idPrefix = 'ticket',
+  specs, onSpecsChange, files, onFilesChange, existingFileCount = 0, requireFiles, requireBudget, maxFiles = TICKET_MAX_FILES, idPrefix = 'ticket',
 }) {
   const fileInputRef = useRef(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -114,7 +114,7 @@ export default function TicketRequestFields({
           <Field label="Size" htmlFor={`${idPrefix}-size`}>
             <Input id={`${idPrefix}-size`} className="h-11" value={specs.size} onChange={setFromInput('size')} placeholder="e.g. 12" maxLength={100} />
           </Field>
-          <Field label="Budget (₹)" htmlFor={`${idPrefix}-budget`}>
+          <Field label="Budget (₹)" required={requireBudget} htmlFor={`${idPrefix}-budget`}>
             <Input id={`${idPrefix}-budget`} className="h-11" type="number" min="0" inputMode="decimal" value={specs.budget} onChange={setFromInput('budget')} />
           </Field>
         </div>

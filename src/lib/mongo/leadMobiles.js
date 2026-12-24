@@ -33,7 +33,7 @@ function fits(full, masked) {
   return compared >= 2;
 }
 
-/** Saves every full (unmasked) lead mobile in these visits. */
+/** Saves every full (unmasked) lead mobile in these visits (or CRM leads: anything with leadId + mobile). */
 export async function rememberLeadMobiles(env, visits) {
   const latest = new Map();
   for (const v of visits) {
@@ -42,6 +42,28 @@ export async function rememberLeadMobiles(env, visits) {
     if (mobile) latest.set(v.leadId, mobile);
   }
   if (!latest.size) return;
+  await saveLeadMobiles(env, latest);
+}
+
+/**
+ * The number staff typed at Register / Lookup Walk-in, saved for the CRM lead OrnaVerse answered with — so a
+ * store login (which OrnaVerse shows masked numbers) still has the full one for Non-Buyers. Saved only when it
+ * agrees with the number OrnaVerse returned: equal when that one is full, or matching every visible digit.
+ */
+export async function rememberTypedLeadMobile(env, leadId, typedMobile, returnedMobile) {
+  const mobile = normalizeMobileKey(typedMobile);
+  if (!leadId || !mobile || /\*/.test(String(typedMobile))) return false;
+  if (returnedMobile) {
+    const agrees = isMaskedValue(returnedMobile)
+      ? fits(mobile, returnedMobile)
+      : normalizeMobileKey(returnedMobile) === mobile;
+    if (!agrees) return false;
+  }
+  await saveLeadMobiles(env, new Map([[leadId, mobile]]));
+  return true;
+}
+
+async function saveLeadMobiles(env, latest) {
   const now = new Date();
   await (await collection()).bulkWrite([...latest].map(([leadId, mobile]) => ({
     updateOne: {
@@ -50,6 +72,11 @@ export async function rememberLeadMobiles(env, visits) {
       upsert: true,
     },
   })), { ordered: false });
+}
+
+/** Lead ids among these visits that still show a masked number. */
+export function maskedLeadIds(visits) {
+  return [...new Set(visits.filter((v) => v.leadId && isMaskedValue(v.mobile)).map((v) => v.leadId))];
 }
 
 /** Replaces masked visit mobiles with the full number we hold for that lead, when it fits the mask. */

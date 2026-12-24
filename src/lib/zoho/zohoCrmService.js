@@ -294,8 +294,26 @@ export function formatDealRow(d) {
     schemeDueDate:          d.Scheme_Due_date || null,
     allocationType:         d.Allocation_Type || '',
     numberOfActivity:       d.Number_of_activity != null ? Number(d.Number_of_activity) : null,
+    // Deals only
+    workStatus:             fieldText(d.Work_Status) === '-None-' ? '' : fieldText(d.Work_Status),
+    closedReason:           fieldText(d.Closed_Reason),
+    reasonForWon:           fieldText(d.Reason_For_Won),
+    latestProductName:      fieldText(d.Latest_Product_Name),
+    stageModifiedTime:      d.Stage_Modified_Time || null,
   };
 }
+
+/** Thrown when the Zoho token in .env.local has no permission to read the Deals module. */
+export const DEALS_NO_ACCESS = 'ZOHO_DEALS_NO_ACCESS';
+const DEALS_MAX_PAGES = 10;
+
+const DEAL_FIELDS = [
+  'id', 'Deal_Name', 'Contact_Name', 'Mobile', 'Alternate_mobile', 'Email', 'Owner', 'Created_By',
+  'Stage', 'Work_Status', 'Intent_Stage', 'Store_Assigned', 'Store_Name', 'Store_Executive', 'Assigned_At',
+  'Assignment_Status', 'Amount', 'Closing_Date', 'Lead_Source', 'UTM_Source', 'UTM_Medium', 'UTM_Campaign',
+  'Purchase_Reason', 'Appointment_Date_Time', 'Reason_For_Loss__s', 'Reason_For_Won', 'Closed_Reason',
+  'Latest_Product_Name', 'Created_Time', 'Modified_Time', 'Stage_Modified_Time',
+].join(',');
 
 const LEAD_FIELDS = [
   'id', 'Full_Name', 'First_Name', 'Last_Name', 'Email', 'Mobile', 'Phone',
@@ -309,8 +327,9 @@ const LEAD_FIELDS = [
 ].join(',');
 
 /**
- * Fetches records from Zoho CRM (tries Deals first, falls back to Leads if scope requires).
- * Supports date-wise criteria filtering (fromDate, toDate).
+ * Fetches Zoho CRM Leads (module 'Leads', the default) or Deals (module 'Deals').
+ * Supports date-wise criteria filtering (fromDate, toDate) on Created_Time, India time.
+ * Deals without the Deals scope on the token throws an Error whose message is DEALS_NO_ACCESS.
  * @param {{
  *   page?: number,
  *   perPage?: number,
@@ -330,6 +349,7 @@ export async function getZohoDeals({
   fromDate = '',
   toDate = '',
   ownerIds = null,
+  module: crmModule = 'Leads',
 } = {}) {
   await getZohoAccessToken();
   const cache = globalThis.__zohoCache || {};
@@ -350,25 +370,40 @@ export async function getZohoDeals({
   }
 
   const owners = ownerCriteria(ownerIds);
-  const urlFor = (module, nameField, fields = '') => {
+  const urlFor = (module, nameField, fields = '', pg = page) => {
     const criteria = allOf([dateCriteria, owners, (dateCriteria || owners) && search ? `(${nameField}:starts_with:${criteriaValue(search)})` : '']);
-    if (criteria) return `${baseUrl}/crm/v8/${module}/search?criteria=${encodeURIComponent(criteria)}${fields}&per_page=${perPage}&page=${page}`;
-    if (search) return `${baseUrl}/crm/v8/${module}/search?word=${encodeURIComponent(search)}${fields}&per_page=${perPage}&page=${page}`;
-    return `${baseUrl}/crm/v8/${module}?${fields ? `${fields.slice(1)}&` : ''}per_page=${perPage}&page=${page}`;
+    if (criteria) return `${baseUrl}/crm/v8/${module}/search?criteria=${encodeURIComponent(criteria)}${fields}&per_page=${perPage}&page=${pg}`;
+    if (search) return `${baseUrl}/crm/v8/${module}/search?word=${encodeURIComponent(search)}${fields}&per_page=${perPage}&page=${pg}`;
+    return `${baseUrl}/crm/v8/${module}?${fields ? `${fields.slice(1)}&` : ''}per_page=${perPage}&page=${pg}`;
   };
 
-  // Deals first; a token with only the Leads scope falls back to Leads.
-  let res = await zohoGet(urlFor('Deals', 'Deal_Name'));
-  if (!res.ok) {
-    const errText = await res.text();
-    if (errText.includes('OAUTH_SCOPE_MISMATCH') || errText.includes('invalid oauth scope')) {
-      res = await zohoGet(urlFor('Leads', 'Full_Name', `&fields=${LEAD_FIELDS}`));
-    } else if (res.status !== 204) {
-      throw new Error(`Zoho API Deals fetch failed (${res.status}): ${errText}`);
+  // Each tab reads its own module: Leads never switches to Deals when the token gains the Deals scope.
+  let res;
+  let json = null;
+  if (crmModule === 'Deals') {
+    // Deals load every page for the chosen dates so the table and counts are complete. Zoho search
+    // returns at most 2,000 records (10 pages of 200); beyond that more_records stays true and the tab says so.
+    const data = [];
+    let more = false;
+    for (let pg = 1; pg <= DEALS_MAX_PAGES; pg += 1) {
+      res = await zohoGet(urlFor('Deals', 'Deal_Name', `&fields=${DEAL_FIELDS}`, pg));
+      if (res.status === 204) { more = false; break; }
+      if (!res.ok) {
+        const errText = await res.text();
+        if (/OAUTH_SCOPE_MISMATCH|invalid oauth scope/i.test(errText)) throw new Error(DEALS_NO_ACCESS);
+        throw new Error(`Zoho API Deals fetch failed (${res.status}): ${errText.slice(0, 200)}`);
+      }
+      const body = await res.json();
+      data.push(...(body.data ?? []));
+      more = !!body.info?.more_records;
+      if (!more) break;
     }
+    json = { data, info: { page: 1, per_page: data.length, count: data.length, more_records: more } };
+  } else {
+    res = await zohoGet(urlFor('Leads', 'Full_Name', `&fields=${LEAD_FIELDS}`));
   }
 
-  if (res.status === 204) {
+  if (!json && res.status === 204) {
     return {
       deals: [],
       info: { page, per_page: perPage, count: 0, more_records: false },
@@ -376,12 +411,12 @@ export async function getZohoDeals({
     };
   }
 
-  if (!res.ok) {
+  if (!json && !res.ok) {
     const errorText = await res.text();
     throw new Error(`Zoho API fetch failed (${res.status}): ${errorText}`);
   }
 
-  const json = await res.json();
+  json ??= await res.json();
   const rawList = Array.isArray(json.data) ? json.data : [];
   const pageRows = rawList.map(formatDealRow);
   let formattedList = pageRows;

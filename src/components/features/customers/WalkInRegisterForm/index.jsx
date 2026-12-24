@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import { useSelector } from 'react-redux';
+import { useQueryClient } from '@tanstack/react-query';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { Input }  from '@/components/ui/input';
 import { Label }  from '@/components/ui/label';
@@ -13,14 +14,17 @@ import {
 import {
   DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuCheckboxItem,
 } from '@/components/ui/dropdown-menu';
-import { ChevronDown, Loader2, UserCheck } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Loader2, UserCheck } from 'lucide-react';
 import LocationSelect from '@/components/shared/LocationSelect';
 import PhoneNumberField from '@/components/shared/PhoneNumberField';
 import SalesPersonSelect from '@/components/features/checkout/SalesPersonSelect';
 import { walkInRegisterSchema } from '@/validators/walkInRegisterSchema';
 import { storedValueToPhone } from '@/lib/normalizers/customer';
 import { useWalkInRegister } from '@/hooks/customer/useWalkInRegister';
+import { linkCrmCustomerToParty } from '@/services/crmService';
+import { useCreateCustomer } from '@/hooks/customer/useCreateCustomer';
 import { useWalkInLookup } from '@/hooks/customer/useWalkInLookup';
+import { useCustomerSearch } from '@/hooks/customer/useCustomerSearch';
 import { useSources } from '@/hooks/customer/useSources';
 import { useCategories } from '@/hooks/catalog/useCategoryFilters';
 import { useCountries, useStates, useCities } from '@/hooks/settings/useLocation';
@@ -29,7 +33,31 @@ import { selectActiveStoreId } from '@/store/slices/storeSlice';
 import { todayDateString } from '@/lib/dateUtils';
 import { GENDER_OPTIONS, MARITAL_STATUS_OPTIONS } from '@/constants/customerOptions';
 
-export default function WalkInRegisterForm({ defaultMobile = '', defaultName = '', onRegistered }) {
+/** The walk-in's details as a New Customer form would send them (useCreateCustomer adds the store). */
+function customerValuesFrom(values) {
+  return {
+    party_name: `${values.first_name} ${values.last_name}`.trim(),
+    mobile: values.mobile,
+    phone: values.phone,
+    email: values.email,
+    gender: values.gender,
+    marital_status: values.marital_status,
+    birth_date: values.birth_date,
+    anniversary: values.anniversary,
+    address: values.address,
+    country_id: values.country_id,
+    state_id: values.state_id,
+    city_id: values.city_id,
+    pin_code: values.pin_code,
+  };
+}
+
+/**
+ * Registers a walk-in (OrnaVerse WalkIn/Register: prospect + walk-in visit) and then creates the customer
+ * from the same details, so staff don't enter them twice. OrnaVerse links the prospect to the new customer
+ * by mobile (checked live 2026-12-23). Pass createCustomer={false} when the person is already a customer.
+ */
+export default function WalkInRegisterForm({ defaultMobile = '', defaultName = '', onRegistered, createCustomer = true }) {
   const [defaultFirst = '', ...defaultRest] = defaultName.trim().split(/\s+/);
   const {
     register, handleSubmit, control, watch, setValue, getValues,
@@ -58,6 +86,10 @@ export default function WalkInRegisterForm({ defaultMobile = '', defaultName = '
   const { data: categories = [] } = useCategories();
 
   const registerWalkIn = useWalkInRegister();
+  const createCustomerMutation = useCreateCustomer();
+  const queryClient = useQueryClient();
+  // Set when the walk-in was recorded but creating the customer failed — offers a retry.
+  const [customerPending, setCustomerPending] = useState(null);
 
   // Mirrors OrnaVerse's own Walk-In screen: "enter mobile and tab out" checks
   // for an existing CRM customer before letting the operator fill out a
@@ -83,6 +115,41 @@ export default function WalkInRegisterForm({ defaultMobile = '', defaultName = '
     }
   };
 
+  // Like Add Customer: check as soon as a full 10-digit number is typed, no Enter or tab-out needed.
+  // The short pause avoids looking up a number while it is still being corrected. A number pre-filled by the
+  // caller (the walk-in prompt) isn't auto-checked: OrnaVerse's lookup can record a visit, and there the
+  // operator may still pick "Attach only".
+  const prefilledDigits = storedValueToPhone(defaultMobile).replace(/^\+91/, '');
+  const lookupWalkIn = walkIn.lookup;
+  useEffect(() => {
+    if (!isCompleteMobile || mobileDigits === checkedMobile || mobileDigits === prefilledDigits) return undefined;
+    const timer = setTimeout(() => {
+      setCheckedMobile(mobileDigits);
+      lookupWalkIn(mobileDigits);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [isCompleteMobile, mobileDigits, checkedMobile, prefilledDigits, lookupWalkIn]);
+
+  // Like Add Customer: while the number is still partial (4–9 digits), list customers whose mobile contains it.
+  // Read-only search — tapping one fills their full number, which then runs the full check above.
+  const partialDigits = /^\d{4,9}$/.test(mobileDigits ?? '') ? mobileDigits : '';
+  const [partialQuery, setPartialQuery] = useState('');
+  useEffect(() => {
+    const timer = setTimeout(() => setPartialQuery(partialDigits), 300);
+    return () => clearTimeout(timer);
+  }, [partialDigits]);
+  const { results: partialResults, isLoading: partialLoading } = useCustomerSearch(partialQuery, { enabled: !!partialQuery && partialQuery === partialDigits });
+  // OrnaVerse's search also matches other fields, so keep only mobiles containing the digits (masked ones can't be checked).
+  const partialMatches = partialResults.filter((m) => {
+    const mob = String(m.customerMobile ?? '');
+    return mob.includes('*') || mob.replace(/\D/g, '').includes(partialQuery);
+  });
+  const showPartial = !!partialDigits && partialQuery === partialDigits;
+  const pickMatch = (match) => {
+    const digits = String(match.customerMobile ?? '').replace(/\D/g, '').slice(-10);
+    if (digits.length === 10) setValue('mobile', storedValueToPhone(digits), { shouldValidate: true });
+  };
+
   const existingCustomer = walkIn.result?.found ? walkIn.result.customer : null;
 
   const toggleInterest = (typeId) => {
@@ -102,11 +169,71 @@ export default function WalkInRegisterForm({ defaultMobile = '', defaultName = '
         mobile: mobile.startsWith('+91') ? mobile.slice(3) : mobile,
         ...(phone ? { phone: phone.startsWith('+91') ? phone.slice(3) : phone } : {}),
       });
-      onRegistered?.(values, registered);
+      if (!createCustomer) {
+        onRegistered?.(values, registered);
+        return;
+      }
+      await createCustomerFor(values, registered);
     } catch {
       // Error toast handled by useWalkInRegister
     }
   };
+
+  // The walk-in is already saved at this point; a failure here only leaves the customer to create.
+  const createCustomerFor = async (values, registered) => {
+    try {
+      const customer = await createCustomerMutation.mutateAsync(customerValuesFrom(values));
+      // An existing customer isn't linked to the new prospect by OrnaVerse, so the POS links it. A failure here
+      // only leaves the walk-in unlinked (as before) — the walk-in and the customer are both already saved.
+      const prospect = registered?.Customer;
+      if (customer?._existing && customer.customerId && prospect?.customer_id && !prospect.party_id) {
+        await linkCrmCustomerToParty(prospect.customer_id, customer.customerId)
+          .then(() => queryClient.invalidateQueries({ queryKey: ['walkin-details'] })) // Walk-ins page badge
+          .catch((err) => console.warn('[WalkInRegisterForm] linking walk-in to existing customer failed', err));
+      }
+      setCustomerPending(null);
+      onRegistered?.(values, registered, customer);
+    } catch {
+      // Error toast handled by useCreateCustomer
+      setCustomerPending({ values, registered });
+    }
+  };
+
+  const busy = registerWalkIn.isPending || createCustomerMutation.isPending;
+
+  if (customerPending) {
+    return (
+      <div className="flex flex-col gap-3">
+        <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
+          <AlertTriangle size={16} className="mt-0.5 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
+          <div className="text-sm">
+            <p className="font-medium text-foreground">Walk-in recorded, but the customer wasn&apos;t created.</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Retry to create {customerValuesFrom(customerPending.values).party_name} as a customer with the details already entered.
+            </p>
+          </div>
+        </div>
+        <Button
+          type="button"
+          className="h-11 gap-2"
+          disabled={createCustomerMutation.isPending}
+          onClick={() => createCustomerFor(customerPending.values, customerPending.registered)}
+        >
+          {createCustomerMutation.isPending && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}
+          {createCustomerMutation.isPending ? 'Creating customer…' : 'Retry creating customer'}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11"
+          disabled={createCustomerMutation.isPending}
+          onClick={() => { const { values, registered } = customerPending; setCustomerPending(null); onRegistered?.(values, registered); }}
+        >
+          Close without customer
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
@@ -126,6 +253,35 @@ export default function WalkInRegisterForm({ defaultMobile = '', defaultName = '
           )}
         />
         {errors.mobile && <p className="text-sm text-destructive">{errors.mobile.message}</p>}
+        {showPartial && (partialLoading ? (
+          <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+            <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+            Looking for customers with this number…
+          </p>
+        ) : partialMatches.length > 0 ? (
+          <div className="flex flex-col gap-1 rounded-lg border border-border bg-muted/40 p-2">
+            <p className="px-1 text-xs text-muted-foreground">
+              {partialMatches.length === 1 ? '1 customer matches' : `${Math.min(partialMatches.length, 6)}${partialMatches.length > 6 ? ' of ' + partialMatches.length : ''} customers match`} — tap to use their number
+            </p>
+            {partialMatches.slice(0, 6).map((m) => {
+              const usable = /^\+?\d+$/.test(String(m.customerMobile ?? ''));
+              return (
+                <button
+                  key={m.customerId}
+                  type="button"
+                  disabled={!usable}
+                  onClick={() => pickMatch(m)}
+                  className="flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-background disabled:cursor-default disabled:hover:bg-transparent"
+                >
+                  <span className="truncate font-medium text-foreground">{m.customerName || 'Unnamed customer'}</span>
+                  <span className="shrink-0 tabular-nums text-xs text-muted-foreground">{m.customerMobile}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">No customer with a number containing {partialDigits} yet.</p>
+        ))}
         {walkIn.isLoading && (
           <p className="text-xs text-muted-foreground flex items-center gap-1.5">
             <Loader2 size={12} className="animate-spin" aria-hidden="true" />
@@ -330,8 +486,8 @@ export default function WalkInRegisterForm({ defaultMobile = '', defaultName = '
         />
       </div>
 
-      <Button type="submit" disabled={registerWalkIn.isPending} className="h-11 mt-1">
-        {registerWalkIn.isPending ? 'Registering…' : 'Register Walk-in'}
+      <Button type="submit" disabled={busy} className="h-11 mt-1">
+        {registerWalkIn.isPending ? 'Registering…' : createCustomerMutation.isPending ? 'Creating customer…' : 'Register Walk-in'}
       </Button>
       </>
       )}

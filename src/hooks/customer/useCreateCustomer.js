@@ -25,7 +25,10 @@ export function useCreateCustomer() {
   const mutation = useMutation({
     mutationFn: async (formValues) => {
       try {
-        const lookupResponse = await getCustomer(formValues.mobile);
+        // Look up the number as OrnaVerse stores it (buildCustomerCreatePayload drops +91): GetCustomer only
+        // matches the stored 10 digits, so "+91…" never found an existing customer (checked live 2026-12-23).
+        const mobile = String(formValues.mobile ?? '');
+        const lookupResponse = await getCustomer(mobile.startsWith('+91') ? mobile.slice(3) : mobile);
         const existing = lookupResponse?.data?.Entities?.[0] ?? null;
         if (existing) {
           return { _existing: true, customer: normalizeCustomer(existing) };

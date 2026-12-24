@@ -9,6 +9,8 @@ import { toast } from 'sonner';
 
 import VocForm from '@/components/features/voc/VocForm';
 import VocThankYouDialog from '@/components/features/voc/VocThankYouDialog';
+import SaleHappenedDialog, { OpenFormDialog } from '@/components/features/lossOfSale/SaleHappenedDialog';
+import { getLossOfSaleConfig, recordLossOfSaleAnswer } from '@/services/lossOfSaleService';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -28,6 +30,11 @@ const OVERLAY_ID = 'voc-end-visit';
  * endVisit(onEnd): before a customer is removed by hand, offers to take their feedback.
  * onEnd (the actual removal) runs after Skip, after the feedback is saved, or straight away when
  * there is nothing to ask (no store, or feedback already given here today).
+ *
+ * Loss of sale (admin → Loss of Sale; see lib/mongo/lossOfSale.js): when it is on for the store, "Did the sale
+ * happen?" is asked first — every time, even when feedback was already given today. Yes → the feedback prompt
+ * below, as before (skipped if already given today). No → the store's Google Form opens in a new tab and the visit
+ * ends. Off, or its setting fails to load → exactly the feedback flow below, unchanged.
  */
 export function useEndCustomerVisit() {
   return useContext(EndVisitContext);
@@ -41,6 +48,7 @@ export default function VocEndVisitProvider({ children }) {
   const createVoc = useCreateVoc();
   const [visit, setVisit] = useState(null);
   const [checking, setChecking] = useState(false);
+  const [recording, setRecording] = useState(false);
 
   const endVisit = async (onEnd) => {
     const state = reduxStore.getState();
@@ -50,17 +58,39 @@ export default function VocEndVisitProvider({ children }) {
 
     setChecking(true);
     let today = null;
+    let lossOfSale = null;
     try {
-      today = await queryClient.fetchQuery({
-        queryKey: QUERY_KEYS.VOC.TODAY(partyId),
-        queryFn: () => getVocToday(partyId),
-        staleTime: 0,
-      });
-    } catch {
-      // still offer feedback; Q7 is just left for the manager
+      [today, lossOfSale] = await Promise.all([
+        queryClient.fetchQuery({
+          queryKey: QUERY_KEYS.VOC.TODAY(partyId),
+          queryFn: () => getVocToday(partyId),
+          staleTime: 0,
+        }).catch(() => null), // still offer feedback; Q7 is just left for the manager
+        getLossOfSaleConfig().catch(() => null), // can't tell → the usual feedback flow
+      ]);
     } finally {
       setChecking(false);
     }
+
+    const customer = {
+      party_id: partyId,
+      name: selectCartCustomerName(state),
+      mobile: selectCartCustomerContactMobile(state) ?? selectCartCustomerMobile(state) ?? null,
+      email: null,
+    };
+
+    if (lossOfSale?.enabled && lossOfSale.formUrl) {
+      setVisit({
+        stage: 'sale',
+        onEnd,
+        purchased: today?.purchased ?? null,
+        alreadyGiven: !!today?.alreadyGiven,
+        formUrl: lossOfSale.formUrl,
+        customer,
+      });
+      return;
+    }
+
     if (today?.alreadyGiven) {
       toast.info(`${selectCartCustomerName(state) ?? 'This customer'} already gave feedback here today.`);
       return onEnd();
@@ -70,13 +100,51 @@ export default function VocEndVisitProvider({ children }) {
       stage: 'ask',
       onEnd,
       purchased: today?.purchased ?? null,
-      customer: {
-        party_id: partyId,
-        name: selectCartCustomerName(state),
-        mobile: selectCartCustomerContactMobile(state) ?? selectCartCustomerMobile(state) ?? null,
-        email: null,
-      },
+      customer,
     });
+  };
+
+  // "Did the sale happen?" answered (JC picked, any warning confirmed).
+  const answerSale = async ({ saleHappened, jc, warned }) => {
+    const current = visit;
+    // Opened before any await, while the click still counts as the user's own — otherwise browsers block the tab.
+    let tab = null;
+    if (!saleHappened) {
+      tab = window.open(current.formUrl, '_blank');
+      if (tab) tab.opener = null;
+    }
+
+    setRecording(true);
+    try {
+      await recordLossOfSaleAnswer({
+        customer: { party_id: current.customer.party_id, name: current.customer.name, mobile: current.customer.mobile },
+        jc,
+        saleHappened,
+        warned,
+        formOpened: !!tab,
+      });
+    } catch (err) {
+      toast.error(`The answer could not be saved: ${err.message}`);
+    } finally {
+      setRecording(false);
+    }
+
+    if (!saleHappened) {
+      if (tab) {
+        toast.success('Loss of sale form opened in a new tab.');
+        finish();
+      } else {
+        setVisit((v) => ({ ...v, stage: 'open-form' }));
+      }
+      return;
+    }
+    if (current.alreadyGiven) {
+      toast.info(`${current.customer.name ?? 'This customer'} already gave feedback here today.`);
+      finish();
+      return;
+    }
+    // The usual feedback prompt; the JC just picked carries into the form.
+    setVisit((v) => ({ ...v, stage: 'ask', jc }));
   };
 
   const finish = () => {
@@ -106,6 +174,20 @@ export default function VocEndVisitProvider({ children }) {
   return (
     <EndVisitContext.Provider value={{ endVisit, checking }}>
       {children}
+
+      {visit?.stage === 'sale' && (
+        <SaleHappenedDialog
+          key={visit.customer.party_id}
+          open
+          customerName={visit.customer.name ?? 'this customer'}
+          storeId={storeId}
+          purchased={visit.purchased}
+          busy={recording}
+          onAnswer={answerSale}
+          onCancel={() => setVisit(null)}
+        />
+      )}
+      <OpenFormDialog open={visit?.stage === 'open-form'} formUrl={visit?.formUrl} onDone={finish} />
 
       <Dialog open={visit?.stage === 'ask'} onOpenChange={(open) => { if (!open) setVisit(null); }}>
         <DialogContent className="sm:max-w-sm">
@@ -141,7 +223,10 @@ export default function VocEndVisitProvider({ children }) {
             <VocForm
               storeId={storeId}
               scrollerId={OVERLAY_ID}
-              initial={visit.purchased ? { answers: { q7: visit.purchased } } : {}}
+              initial={{
+                ...(visit.jc && { jc: visit.jc }),
+                ...(visit.purchased && { answers: { q7: visit.purchased } }),
+              }}
               purchasePrefilled={!!visit.purchased}
               isSubmitting={createVoc.isPending}
               onSubmit={handleSubmit}

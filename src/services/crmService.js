@@ -41,6 +41,16 @@ export async function getCrmLeads({ take = 100, skip = 0 } = {}) {
 }
 
 /** The CRM record linked to a POS customer (party), with its customer_visits, or null. */
+/**
+ * Links a CRM prospect to an existing POS customer (party). OrnaVerse links a prospect by itself only when the
+ * customer is created afterwards; for a customer who already existed it stays unlinked. Sends only party_id —
+ * checked live 2026-12-23 (prospect 6610): the link holds and the prospect's other details and visits are kept.
+ */
+export async function linkCrmCustomerToParty(crmCustomerId, partyId) {
+  const response = await axiosInstance.post(API.CRM.CUSTOMER_UPDATE, { EntityId: crmCustomerId, Entity: { party_id: partyId } });
+  return response.data;
+}
+
 export async function getCrmCustomerByParty(partyId) {
   const response = await axiosInstance.post(API.CRM.CUSTOMER_LIST, { Take: 1, EqualityFilter: { party_id: partyId } });
   return response.data?.Entities?.[0] ?? null;

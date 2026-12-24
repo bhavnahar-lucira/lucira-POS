@@ -20,6 +20,15 @@ export const ticketSpecsSchema = z.object({
   description:       optionalText(2000),
 });
 
+// A new product (new ticket or one added to a ticket) must carry the customer's budget. Editing an existing
+// request keeps ticketSpecsSchema, so older products without a budget can still be updated.
+const newProductSpecsSchema = ticketSpecsSchema.extend({
+  budget: z.preprocess(
+    (v) => (v === '' || v == null ? undefined : v),
+    z.coerce.number({ error: 'Enter the customer\'s budget' }).positive('Enter the customer\'s budget'),
+  ),
+});
+
 const isoDate = (message) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, message);
 
 const optionalId = z.preprocess((v) => (v === '' || v == null ? null : v), z.coerce.number().int().positive().nullable());
@@ -91,7 +100,7 @@ export const createTicketSchema = z.object({
     id:   z.coerce.number().int().positive(),
     name: text(200).min(1),
   }),
-  specs:    ticketSpecsSchema,
+  specs:    newProductSpecsSchema,
   file_ids: fileIds.min(1, 'Add at least one reference image'),
 });
 
@@ -99,7 +108,7 @@ const itemFileIds = z.array(z.string().regex(/^[a-f0-9]{32}$/)).max(TICKET_ITEM_
 const itemId = text(40).min(1);
 
 const ticketItemInput = z.object({
-  specs:    ticketSpecsSchema,
+  specs:    newProductSpecsSchema,
   file_ids: itemFileIds.min(1, 'Add at least one reference image for every product'),
 });
 
@@ -151,7 +160,7 @@ const holdActions = [
 
 /** Actions on a multi-product ticket; the product ones carry item_id. */
 export const multiTicketActionSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('add_item'), specs: ticketSpecsSchema, file_ids: itemFileIds.min(1, 'Add at least one reference image') }),
+  z.object({ action: z.literal('add_item'), specs: newProductSpecsSchema, file_ids: itemFileIds.min(1, 'Add at least one reference image') }),
   z.object({ action: z.literal('update_request'), item_id: itemId, specs: ticketSpecsSchema, file_ids: itemFileIds.default([]) }),
   z.object({
     action:   z.literal('resubmit_g2d'),

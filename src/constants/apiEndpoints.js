@@ -442,6 +442,7 @@ const API = {
     GIFT_VOUCHER_CHECK_UTILIZATION: 'Services/CRM/GiftVoucherTransactions/CheckUtilization',
     GIFT_VOUCHER_REDEEM:          'Services/CRM/GiftVoucherTransactions/CheckRedeem',
     CUSTOMER_LIST:                'Services/CRM/Customer/List',
+    CUSTOMER_UPDATE:              'Services/CRM/Customer/Update',
     SOURCES_LIST:                 'Services/CRM/Sources/List',
     CUSTOMER_VISITS_LIST:         'Services/CRM/CustomerVisits/List',
     CUSTOMER_VISITS_CREATE:       'Services/CRM/CustomerVisits/Create',

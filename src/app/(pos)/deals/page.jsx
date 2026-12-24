@@ -10,6 +10,7 @@ import { useZohoDeals } from '@/hooks/admin/useZohoDeals';
 import DealDetailSheet from '@/components/features/deals/DealDetailSheet';
 import ZohoMeetingsPanel from '@/components/features/deals/ZohoMeetingsPanel';
 import ZohoBirthdaysPanel from '@/components/features/deals/ZohoBirthdaysPanel';
+import ZohoDealsPanel from '@/components/features/deals/ZohoDealsPanel';
 import DataTable from '@/components/shared/DataTable';
 import PhoneLink from '@/components/shared/PhoneLink';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -64,6 +65,9 @@ function Stat({ label, value, hint, className }) {
   );
 }
 
+// The active tab is filled with the brand colour so it stands out against the grey strip (same look as PillTabs).
+const TAB_TRIGGER = 'px-4 data-[state=active]:bg-primary data-[state=active]:text-primary-foreground data-[state=active]:font-semibold data-[state=active]:shadow-sm data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground';
+
 const stageIs = (deal, re) => re.test(String(deal.stage ?? '').toLowerCase());
 
 export default function DealsPage() {
@@ -85,7 +89,7 @@ export default function DealsPage() {
   }, [search]);
 
   const { data, isLoading, isError, error, refetch, isFetching } = useZohoDeals(
-    { page, perPage: PER_PAGE, store: owner, stage: ALL, search: debouncedSearch, fromDate, toDate },
+    { module: 'leads', page, perPage: PER_PAGE, store: owner, stage: ALL, search: debouncedSearch, fromDate, toDate },
     { enabled: section === 'leads' },
   );
 
@@ -195,7 +199,7 @@ export default function DealsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm text-muted-foreground">
           {isSuperAdmin
-            ? 'Zoho CRM leads, meetings and occasions for every store · read-only'
+            ? 'Zoho CRM leads, deals, meetings and occasions for every store · read-only'
             : <>Zoho CRM records for <strong className="font-medium text-foreground">{activeStoreName || scope?.storeName || 'your store'}</strong> · read-only</>}
         </p>
         {section === 'leads' && (
@@ -206,10 +210,11 @@ export default function DealsPage() {
       </div>
 
       <Tabs value={section} onValueChange={setSection}>
-        <TabsList className="grid h-11 w-full grid-cols-3 sm:inline-grid sm:w-auto">
-          <TabsTrigger value="leads" className="px-4">Leads</TabsTrigger>
-          <TabsTrigger value="meetings" className="px-4">Meetings</TabsTrigger>
-          <TabsTrigger value="birthdays" className="px-4">
+        <TabsList className="grid h-11 w-full grid-cols-4 gap-1 sm:inline-grid sm:w-auto">
+          <TabsTrigger value="leads" className={TAB_TRIGGER}>Leads</TabsTrigger>
+          <TabsTrigger value="deals" className={TAB_TRIGGER}>Deals</TabsTrigger>
+          <TabsTrigger value="meetings" className={TAB_TRIGGER}>Meetings</TabsTrigger>
+          <TabsTrigger value="birthdays" className={TAB_TRIGGER}>
             <span className="sm:hidden">Occasions</span>
             <span className="hidden sm:inline">Birthdays & Anniversaries</span>
           </TabsTrigger>
@@ -222,6 +227,7 @@ export default function DealsPage() {
         </p>
       )}
 
+      {section === 'deals' && <ZohoDealsPanel />}
       {section === 'meetings' && <ZohoMeetingsPanel />}
       {section === 'birthdays' && <ZohoBirthdaysPanel />}
 

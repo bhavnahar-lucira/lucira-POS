@@ -8,7 +8,7 @@ import { countBills } from '@/lib/reports/billCounts';
 import { salesPersonDocumentTotals, salesPersonSalesDetails, listAllSalesForRepeatReport } from '@/lib/mongo/buyerPurchases';
 import { syncStoreInBackground, fetchVisits } from '@/lib/nonBuyers/server';
 import { deriveRepeatCustomers } from '@/lib/reports/repeatCustomers';
-import { sumSchemeValueByStore } from '@/lib/mongo/storeTargets';
+import { sumSchemesByStore, countSchemeEnrollments } from '@/lib/mongo/storeTargets';
 import { refreshStoreSchemes, schemeSyncTimes } from '@/lib/targets/schemeSync';
 
 export const maxDuration = 60;
@@ -255,33 +255,66 @@ function summarizeSalesDocs(docs = []) {
 // super admins and whichever company_ids are sent. That store keeps OrnaVerse's own figure; every other store's
 // comes from this POS's copy of its enrolments, which each store's own POS keeps fresh (lib/targets/schemeSync.js).
 // value null: that store's copy has never synced, so its figure is unknown — not zero.
+// count: the number of those enrolments. For the login's store it is counted live from the same SchemeEnrollment/List
+// the copy is made from, so it matches the live value; null if that read fails (the value still shows).
 async function schemesByStore(session, companyIds, fromDate, toDate, loginScheme) {
   const login = session.companyId == null ? null : Number(session.companyId);
-  if (login != null && companyIds.includes(login)) {
+  const hasLogin = login != null && companyIds.includes(login);
+  if (hasLogin) {
     refreshStoreSchemes(session, session.companyId).catch((err) => console.error('[api/reports/sales] scheme refresh', err?.message));
   }
   const others = companyIds.filter((id) => id !== login);
-  const [sums, synced] = others.length
-    ? await Promise.all([
-      sumSchemeValueByStore(session.env, others, fromDate, toDate),
-      schemeSyncTimes(session.env, others),
-    ]).catch((err) => {
-      console.error('[api/reports/sales] scheme copy read failed', err?.message);
-      return [new Map(), new Map()];
-    })
-    : [new Map(), new Map()];
+  const [[sums, synced], loginLive] = await Promise.all([
+    others.length
+      ? Promise.all([
+        sumSchemesByStore(session.env, others, fromDate, toDate),
+        schemeSyncTimes(session.env, others),
+      ]).catch((err) => {
+        console.error('[api/reports/sales] scheme copy read failed', err?.message);
+        return [new Map(), new Map()];
+      })
+      : [new Map(), new Map()],
+    hasLogin ? liveSchemeCount(session, login, fromDate, toDate) : null,
+  ]);
   return new Map(companyIds.map((id) => {
-    if (id === login) return [id, { value: Number(loginScheme) || 0, syncedAt: null }];
-    if (!synced.has(id)) return [id, { value: null, syncedAt: null }];
-    return [id, { value: sums.get(id) ?? 0, syncedAt: synced.get(id).toISOString() }];
+    if (id === login) return [id, { value: Number(loginScheme) || 0, count: loginLive?.count ?? null, syncedAt: null }];
+    if (!synced.has(id)) return [id, { value: null, count: null, syncedAt: null }];
+    const sum = sums.get(id);
+    return [id, { value: sum?.value ?? 0, count: sum?.count ?? 0, syncedAt: synced.get(id).toISOString() }];
   }));
+}
+
+// Summary and Store-wise load together and both need the login store's live count: one OrnaVerse read serves both.
+const liveSchemeReads = (globalThis.__posLiveSchemeReads ??= new Map());
+const LIVE_SCHEME_READ_MS = 30 * 1000;
+
+function liveSchemeCount(session, companyId, fromDate, toDate) {
+  const key = `${session.env}|${session.username}|${companyId}|${fromDate}|${toDate}`;
+  const hit = liveSchemeReads.get(key);
+  if (hit && hit.expiresAt > Date.now()) return hit.promise;
+  const promise = postUpstream(session, API.SCHEMES.ENROLLMENTS_LIST, { Take: 0, company_id: companyId })
+    .then((data) => {
+      if (!Array.isArray(data?.Entities)) throw new Error('SchemeEnrollment/List returned no Entities');
+      return countSchemeEnrollments(data.Entities, companyId, fromDate, toDate);
+    })
+    .catch((err) => {
+      console.error('[api/reports/sales] live scheme count', err?.message);
+      liveSchemeReads.delete(key);
+      return null;
+    });
+  if (liveSchemeReads.size > 500) liveSchemeReads.clear();
+  liveSchemeReads.set(key, { promise, expiresAt: Date.now() + LIVE_SCHEME_READ_MS });
+  return promise;
 }
 
 function schemeTotals(byStore) {
   const known = [...byStore.values()].filter((s) => s.value != null);
   const synced = known.map((s) => s.syncedAt).filter(Boolean).sort();
+  const counted = known.filter((s) => s.count != null);
   return {
     scheme: known.length ? known.reduce((t, s) => t + s.value, 0) : null,
+    // Only a total that covers every store whose value is known: a partial count beside a full value would mislead.
+    scheme_count: known.length && counted.length === known.length ? counted.reduce((t, s) => t + s.count, 0) : null,
     scheme_missing_stores: byStore.size - known.length,
     scheme_oldest_sync: synced[0] ?? null,
   };
@@ -330,6 +363,7 @@ const REPORTS = {
         company_id: companyId,
         ...Object.fromEntries(fields.map((f) => [f, perStore[i]?.[f] ?? 0])),
         scheme: schemes.get(companyId).value,
+        scheme_count: schemes.get(companyId).count,
         scheme_synced_at: schemes.get(companyId).syncedAt,
         new_mto_count: orderNos.get(companyId).size,
       })),

@@ -38,6 +38,7 @@ function Section({ title, children, action }) {
 /** Problems that stop a product from being added, or null. */
 export function productProblem(specs, files) {
   if (!specs.category) return 'Select the jewellery category.';
+  if (!(Number(specs.budget) > 0)) return 'Enter the customer\'s budget.';
   if (specs.requirement_notes.trim().length < 3) return 'Describe the customer requirement.';
   if (!files.length) return 'Add at least one reference image.';
   return null;
@@ -172,6 +173,7 @@ export default function TicketMultiForm({ onCreated }) {
           onFilesChange={setFiles}
           maxFiles={TICKET_ITEM_MAX_FILES}
           requireFiles
+          requireBudget
         />
         <Button type="button" className="h-11 gap-1.5 sm:self-end" onClick={saveProduct}>
           {editingKey ? <><Pencil size={16} aria-hidden="true" /> Save product</> : <><Plus size={16} aria-hidden="true" /> Add product</>}

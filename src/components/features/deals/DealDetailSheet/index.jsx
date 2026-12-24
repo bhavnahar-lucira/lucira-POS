@@ -215,6 +215,10 @@ export default function DealDetailSheet({ deal, isOpen, onClose }) {
               <Row label="Expected Closing Date" value={deal.closingDate ? formatDateNumeric(deal.closingDate) : null} />
               <Row label="Next Step Action" value={deal.nextStep} />
               {deal.reasonForLoss && <Row label="Loss Reason" value={deal.reasonForLoss} />}
+              {deal.workStatus && <Row label="Work Status" value={deal.workStatus} />}
+              {deal.reasonForWon && <Row label="Won Reason" value={deal.reasonForWon} />}
+              {deal.closedReason && <Row label="Closed Reason" value={deal.closedReason} />}
+              {deal.latestProductName && <Row label="Latest Product" value={deal.latestProductName} />}
             </Section>
           </TabsContent>
 

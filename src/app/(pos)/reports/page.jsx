@@ -226,17 +226,17 @@ function buildSummaryKpis(data, bills) {
     { label: 'Return/Exchange', value: data.returns },
     { label: 'Pending MTO', value: data.pending_mto },
     { label: 'Total URD', value: data.total_urd },
-    { label: 'Schemes', value: data.scheme, orDash: true, note: schemeNote(data) },
+    { label: 'Schemes', value: data.scheme, orDash: true, count: data.scheme_count ?? undefined, note: schemeNote(data) },
   ];
 }
 
-// Other stores' Schemes come from each store's own POS (synced every 15 min while it's in use); a store whose
-// POS hasn't synced yet has no figure, so say so instead of letting the total look complete.
+// The card shows only the enrolment count; a store whose POS hasn't synced its schemes yet shows "—" in the
+// Store-wise table instead.
 function schemeNote(data) {
-  const missing = data.scheme_missing_stores ?? 0;
-  if (missing > 0) return `${plural(missing, 'store')} not synced yet`;
-  return undefined;
+  return data.scheme_count != null ? plural(data.scheme_count, 'enrolment') : undefined;
 }
+
+const formatCountOrDash = (value) => (value == null ? '—' : String(value));
 
 const SUMMARY_NOTES = [
   ['Source', 'Amounts come straight from OrnaVerse’s POS Dashboard for the selected stores and dates.'],
@@ -248,6 +248,7 @@ const SUMMARY_NOTES = [
   ['Bills', 'Every posted invoice counts as a bill, the same as OrnaVerse — including a ₹0 bill issued only for a free gift. A bill with both order and in-stock items counts under both MTO and RTS, so MTO + RTS bills can exceed Total Bills.'],
   ['Pending MTO', 'All open orders, not limited to the date range.'],
   ['Schemes', 'Booked value of new scheme enrolments in the range (instalment × tenure), cancelled ones excluded. Your logged-in store’s figure is live from OrnaVerse; other stores’ come from each store’s own POS, refreshed every 15 minutes while it’s in use. “—” means that store’s POS hasn’t synced its schemes yet.'],
+  ['Scheme Count', 'Number of those same enrolments, so it always matches the Schemes amount. Your logged-in store’s count is read live from OrnaVerse’s enrolment list.'],
 ];
 
 function billCountTrend(k, billsState) {
@@ -282,6 +283,7 @@ const STORE_SUMMARY_COLUMNS = [
   { key: 'pending_mto', label: 'Pending MTO', align: 'right', format: formatAmountOrDash, total: true },
   { key: 'total_urd', label: 'Total URD', align: 'right', format: formatAmountOrDash, total: true },
   { key: 'scheme', label: 'Schemes', align: 'right', format: formatAmountOrDash, total: true },
+  { key: 'scheme_count', label: 'Scheme Count', align: 'right', format: formatCountOrDash, total: true },
 ];
 
 function StoreSummaryTable({ rows, isLoading, isError, onRetry, tableKey }) {

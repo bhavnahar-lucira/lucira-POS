@@ -12,6 +12,7 @@ import { selectActiveStoreId } from '@/store/slices/storeSlice';
  *   store?: string,
  *   stage?: string,
  *   search?: string,
+ *   module?: 'leads'|'deals',
  * }} params
  * @param {object} options
  */
@@ -25,10 +26,11 @@ export function useZohoDeals(params = {}, options = {}) {
     search = '',
     fromDate = '',
     toDate = '',
+    module: crmModule = 'leads',
   } = params;
 
   return useQuery({
-    queryKey: ['admin', 'zoho-deals', activeStoreId, { page, perPage, store, stage, search, fromDate, toDate }],
+    queryKey: ['admin', 'zoho-deals', activeStoreId, { crmModule, page, perPage, store, stage, search, fromDate, toDate }],
     queryFn: async () => {
       const q = new URLSearchParams({
         page:     String(page),
@@ -38,11 +40,14 @@ export function useZohoDeals(params = {}, options = {}) {
         search:   search?.trim() || '',
         fromDate: fromDate || '',
         toDate:   toDate || '',
+        module: crmModule,
       });
       const res = await fetch(`/api/admin/deals?${q.toString()}`);
       if (!res.ok) {
         const errJson = await res.json().catch(() => ({}));
-        throw new Error(errJson.error || `Failed to fetch deals (${res.status})`);
+        const err = new Error(errJson.error || `Failed to fetch deals (${res.status})`);
+        err.code = errJson.code;
+        throw err;
       }
       return res.json();
     },

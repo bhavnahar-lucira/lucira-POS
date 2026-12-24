@@ -2,6 +2,7 @@ import AuthGuard from '@/components/shared/AuthGuard';
 import StoreGuard from '@/components/shared/StoreGuard';
 import AppShell from '@/components/layout/AppShell';
 import SessionProvider from '@/components/shared/SessionProvider';
+import CatalogStockRulesWatcher from '@/components/shared/CatalogStockRulesWatcher';
 
 export const metadata = {
   title: 'Lucira POS',
@@ -14,6 +15,7 @@ export default function PosLayout({ children }) {
       <SessionProvider>
         <StoreGuard>
           <AppShell>
+            <CatalogStockRulesWatcher />
             {children}
           </AppShell>
         </StoreGuard>

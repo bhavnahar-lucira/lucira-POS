@@ -134,6 +134,7 @@ export default function WalkInPrompt({ customer, onClose }) {
               defaultMobile={tenDigits(customer.customerMobile)}
               defaultName={customer.customerName ?? ''}
               onRegistered={onRegistered}
+              createCustomer={false}
             />
           </div>
         )}

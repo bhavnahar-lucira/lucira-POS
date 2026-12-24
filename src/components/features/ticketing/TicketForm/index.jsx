@@ -48,6 +48,7 @@ export default function TicketForm({ onCreated }) {
     const salesPerson = salesPersons.find((p) => p.employee_id === salesPersonId);
     if (!salesPerson) return toast.error('Select the jewelry consultant.');
     if (!specs.category) return toast.error('Select the jewellery category.');
+    if (!(Number(specs.budget) > 0)) return toast.error('Enter the customer\'s budget.');
     if (specs.requirement_notes.trim().length < 3) return toast.error('Describe the customer requirement.');
     if (!files.length) return toast.error('Add at least one reference image.');
 
@@ -88,7 +89,7 @@ export default function TicketForm({ onCreated }) {
       </Section>
 
       <Section title="Customer requirement">
-        <TicketRequestFields specs={specs} onSpecsChange={setSpecs} files={files} onFilesChange={setFiles} requireFiles />
+        <TicketRequestFields specs={specs} onSpecsChange={setSpecs} files={files} onFilesChange={setFiles} requireFiles requireBudget />
       </Section>
 
       <Button type="submit" className="h-12 w-full sm:w-auto sm:self-end sm:px-8" disabled={createTicket.isPending}>

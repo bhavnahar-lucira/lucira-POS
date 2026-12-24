@@ -1,5 +1,6 @@
 import { getSessionFromRequest } from '@/lib/ornaverse/session';
 import { getTenantCatalog } from '@/lib/catalog/tenantCatalog';
+import { getStockLocationRules, recountedTenantRows } from '@/lib/catalog/stockLocationRules';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,8 +15,16 @@ export async function GET(request) {
   const seed = Number(params.get('seed'));
   if (!Number.isInteger(seed) || seed <= 0) return Response.json({ error: 'seed is required' }, { status: 400 });
 
-  const { rows, building, failed } = getTenantCatalog(session, seed, params.get('oos') === '1');
+  const oos = params.get('oos') === '1';
+  const { rows, building, failed } = getTenantCatalog(session, seed, oos);
   if (failed) return Response.json({ error: 'Could not load the catalog' }, { status: 502 });
   if (building) return Response.json({ building: true }, { status: 202 });
-  return Response.json({ Entities: rows });
+
+  // Admin's Catalogue Stock rules (lib/catalog/stockLocationRules.js): only the ticked locations count as stock.
+  const rules = await getStockLocationRules();
+  if (!rules) return Response.json({ Entities: rows });
+  const copyKey = `${session.env}|${oos ? 'oos' : 'stock'}|${session.isSuperAdmin ? 'admin' : 'store'}`;
+  const recounted = recountedTenantRows(session, rules, rows, seed, copyKey);
+  if (!recounted) return Response.json({ building: true }, { status: 202 });
+  return Response.json({ Entities: recounted });
 }

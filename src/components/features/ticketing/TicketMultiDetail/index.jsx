@@ -680,7 +680,7 @@ function AddProductDialog({ isOpen, onOpenChange, isPending, onSave }) {
           <DialogTitle>Add product</DialogTitle>
           <DialogDescription>The new product goes to the CAD team for its own estimate.</DialogDescription>
         </DialogHeader>
-        <TicketRequestFields idPrefix="add-product" specs={specs} onSpecsChange={setSpecs} files={files} onFilesChange={setFiles} maxFiles={TICKET_ITEM_MAX_FILES} requireFiles />
+        <TicketRequestFields idPrefix="add-product" specs={specs} onSpecsChange={setSpecs} files={files} onFilesChange={setFiles} maxFiles={TICKET_ITEM_MAX_FILES} requireFiles requireBudget />
         <DialogFooter>
           <Button type="button" variant="outline" className="h-11" onClick={() => onOpenChange(false)}>Cancel</Button>
           <Button type="button" className="h-11" disabled={isPending} onClick={save}>{isPending ? 'Adding…' : 'Add product'}</Button>
