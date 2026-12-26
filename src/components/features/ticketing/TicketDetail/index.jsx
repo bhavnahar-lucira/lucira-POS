@@ -619,7 +619,7 @@ function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, a
           )}
           <p className="text-xs text-muted-foreground sm:col-span-2">
             {advanceCredit
-              ? `The advance is ${advanceCredit.label.toLowerCase()} ${advanceCredit.documentNo}; at checkout apply it from the customer's credits.`
+              ? `The advance is ${advanceCredit.label.toLowerCase()} ${advanceCredit.documentNo}; checkout applies it automatically.`
               : `The advance is booked as an OrnaVerse advance receipt for ${ticket.customer_name}; at checkout use “Advance Paid” to adjust it against the order.`}
           </p>
         </FormSection>
@@ -1014,7 +1014,10 @@ export default function TicketDetail({ ticket, partyId }) {
           >
             {status === TICKET_STATUS.FINAL_RECEIVED && ticket.final_details && (
               <TicketOrderPanel
-                key={`${ticket.ticket_number}|${ticket.updated_at ?? ''}`}
+                // Reset only when new final details arrive. Keying on updated_at remounted the panel mid-checkout
+                // (saving the price acknowledgement updates the ticket), which dropped the double-click lock and let
+                // a second click on a slow connection add the order line to the cart again.
+                key={`${ticket.ticket_number}|${JSON.stringify(ticket.final_details ?? null)}`}
                 ticket={ticket}
                 partyId={partyId}
                 onRequestChanges={() => setDialog('reopen_final')}

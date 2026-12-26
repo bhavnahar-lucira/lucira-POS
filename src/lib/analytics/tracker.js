@@ -6,7 +6,7 @@ import EVENTS from './events';
 const SOURCE_PROPS = { utm_source: 'pos' };
 
 // WebEngage gets website/GTM-named events via trackWebEngage; only these POS-named ones still go as POS_Event,
-// tied to the attached customer's mobile (WebEngage cuid) — a scan with no customer attached is not sent.
+// tied to the attached customer's mobile (WebEngage cuid). A scan with no customer attached goes under the POS login.
 // POS_Event already uses all 25 text and 25 number attribute slots WebEngage allows, so a NEW property name is
 // silently dropped there: these events must only carry names that already have a column (see useBarcodeLookup).
 const WEBENGAGE_POS_EVENTS = new Set([
@@ -14,6 +14,8 @@ const WEBENGAGE_POS_EVENTS = new Set([
   EVENTS.BARCODE_SCANNED,
   EVENTS.BARCODE_SCAN_FAILED,
 ]);
+// Sent even with no customer attached: the server files them under the POS login (see api/analytics/webengage).
+const SCAN_EVENTS = new Set([EVENTS.BARCODE_SCANNED, EVENTS.BARCODE_SCAN_FAILED]);
 const sentOnce = new Set();
 const GUEST_ID = 'guest';
 
@@ -184,7 +186,7 @@ const tracker = {
     const identity = identityMobile
       ? (toE164India(identityMobile) ? { userId: toE164India(identityMobile) } : null)
       : webengageIdentity(session);
-    if (identity && WEBENGAGE_POS_EVENTS.has(eventName)) {
+    if ((identity || SCAN_EVENTS.has(eventName)) && WEBENGAGE_POS_EVENTS.has(eventName)) {
       const payload = omitUndefined({
         timestamp,
         session_id:      session?.sessionId,
@@ -197,7 +199,7 @@ const tracker = {
       });
       // A masked number becomes undefined here; the server fills the real one in (see webengageIdentity).
       payload.customer_mobile = toE164India(payload.customer_mobile) ?? undefined;
-      sendToWebEngageServer(eventName, payload, identity);
+      sendToWebEngageServer(eventName, payload, identity ?? {});
     }
   },
 

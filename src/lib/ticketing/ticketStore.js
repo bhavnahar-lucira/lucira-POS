@@ -57,7 +57,12 @@ function pool() {
   return globalThis.__posCadTicketPool;
 }
 
-const toTicket = (row) => ({ _id: row.id, ...row.doc });
+/** One `SELECT 1` on the ticket database, for the admin's System Health page (lib/health/posHealth.js). */
+export async function pingTicketDb() {
+  await pool().query('SELECT 1');
+}
+
+const toTicket =(row) => ({ _id: row.id, ...row.doc });
 
 /** The ticket as stored in `doc`: no _id, dates (and anything else) as plain JSON. */
 const toDoc = (ticket) => {

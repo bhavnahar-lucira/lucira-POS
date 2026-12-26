@@ -15,7 +15,7 @@ import {
 } from '@/components/features/ticketing/ResponseTimer';
 import TicketRequestFields, { EMPTY_SPECS, NameSelect } from '@/components/features/ticketing/TicketRequestFields';
 import { productProblem } from '@/components/features/ticketing/TicketMultiForm';
-import { OrderLineReview, useOrderLookups, useTicketCartHandoff } from '@/components/features/ticketing/TicketOrderPanel';
+import { CheckoutLoadingOverlay, OrderLineReview, useOrderLookups, useTicketCartHandoff } from '@/components/features/ticketing/TicketOrderPanel';
 import {
   TicketStatusBadge, Card, InfoGrid, TextBlock, ReasonDialog, DecisionTag, FormField, FormSection, FinalDetails,
   ReopenFinalDialog, PreviousFinalDetails, EditRequestDialog, NotPossibleNotice, ACTION_LABELS, SPEC_LABELS,
@@ -647,8 +647,8 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
           )}
           <p className="text-xs text-muted-foreground sm:col-span-2">
             {advanceCredit
-              ? `The advance is ${advanceCredit.label.toLowerCase()} ${advanceCredit.documentNo}; at checkout apply it from the customer's credits.`
-              : 'One advance receipt covers the whole ticket; at checkout use “Advance Paid” to adjust it against the order.'}
+              ? `The advance is ${advanceCredit.label.toLowerCase()} ${advanceCredit.documentNo}; checkout applies it automatically.`
+              : 'One advance receipt covers the whole ticket; checkout applies it against the order automatically.'}
           </p>
         </FormSection>
 
@@ -696,7 +696,7 @@ function MultiOrderPanel({ ticket, partyId }) {
   const [note, setNote] = useState('');
   const [overrides, setOverrides] = useState({});
   const { ready, lookups } = useOrderLookups();
-  const { sendToCart, runCheckout, isAttaching, isPreparing, isBusy, inCart, goToCheckout } = useTicketCartHandoff(ticket, lookups);
+  const { sendToCart, runCheckout, isAttaching, isPreparing, isBusy, isNavigating, inCart, goToCheckout, loadingLabel } = useTicketCartHandoff(ticket, lookups);
   const products = ticket.items.filter(isActive);
 
   const query = useQuery({
@@ -789,8 +789,10 @@ function MultiOrderPanel({ ticket, partyId }) {
         </div>
       )}
       {inCart && !isBusy ? (
-        <Button type="button" className="h-11 gap-1.5 sm:self-end" onClick={goToCheckout}>
-          <ShoppingCart size={16} aria-hidden="true" /> Already in cart · Go to checkout
+        <Button type="button" className="h-11 gap-1.5 sm:self-end" disabled={isNavigating} onClick={goToCheckout}>
+          {isNavigating
+            ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" /> Opening checkout…</>
+            : <><ShoppingCart size={16} aria-hidden="true" /> Already in cart · Go to checkout</>}
         </Button>
       ) : (
         <Button type="button" className="h-11 gap-1.5 sm:self-end" disabled={!canProceed || isBusy || action.isPending || isAttaching || isPreparing} onClick={handleCheckout}>
@@ -800,6 +802,7 @@ function MultiOrderPanel({ ticket, partyId }) {
           {isPreparing ? "Opening the workflow team's OrnaVerse items…" : isAttaching ? 'Logging in customer…' : action.isPending ? 'Saving…' : isBusy ? 'Opening checkout…' : 'Proceed to checkout'}
         </Button>
       )}
+      <CheckoutLoadingOverlay label={loadingLabel} />
     </div>
   );
 }
@@ -884,7 +887,14 @@ export default function TicketMultiDetail({ ticket, partyId }) {
         </div>
       )}
 
-      {status === TICKET_STATUS.FINAL_RECEIVED && <MultiOrderPanel key={`${ticket.ticket_number}|${ticket.updated_at ?? ''}`} ticket={ticket} partyId={partyId} />}
+      {/* Reset only when new final details arrive, never mid-checkout (see TicketDetail's TicketOrderPanel key). */}
+      {status === TICKET_STATUS.FINAL_RECEIVED && (
+        <MultiOrderPanel
+          key={`${ticket.ticket_number}|${JSON.stringify(ticket.items.map((i) => [i.item_id, i.final_details ?? null]))}`}
+          ticket={ticket}
+          partyId={partyId}
+        />
+      )}
       {canChange && status !== TICKET_STATUS.FINAL_RECEIVED && active.some((i) => i.status === TICKET_STATUS.FINAL_RECEIVED) && (
         <p className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
           The order is placed once for the whole ticket. Still waiting on: {notFinal.map((i) => `${i.item_id} (${i.requested_specs?.category ?? 'product'})`).join(', ')}.

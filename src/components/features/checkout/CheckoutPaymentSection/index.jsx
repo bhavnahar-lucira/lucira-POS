@@ -9,6 +9,7 @@ import { usePaymentModes } from '@/hooks/checkout/usePaymentModes';
 import { useBankPosAccounts } from '@/hooks/checkout/useBankPosAccounts';
 import { useInvoiceHelpers } from '@/hooks/checkout/useInvoiceHelpers';
 import { useOrderAdvance } from '@/hooks/checkout/useOrderAdvance';
+import { useTicketAdvances } from '@/hooks/checkout/useTicketAdvances';
 import { useCustomerSession } from '@/hooks/customer/useCustomerSession';
 import { useNectorCheckoutInfo } from '@/hooks/checkout/useNectorCheckoutInfo';
 import { useSelector } from 'react-redux';
@@ -27,6 +28,16 @@ const NECTOR_DOWN_MESSAGE = 'Loyalty points cannot be applied or redeemed as the
 const NECTOR_DOWN_TOAST_ID = 'nector-down';
 
 const { LOYALTY_MODE_TYPE } = APP_CONFIG.PAYMENT_MODES;
+
+// useInvoiceHelpers bucket → the balance toggle it shows as (same codes/labels as helperItems below).
+const TICKET_ADVANCE_BUCKETS = [
+  { bucket: 'creditNote', modeCode: 'CreditNote', label: 'Credit Note' },
+  { bucket: 'exchange',   modeCode: 'Exchange',   label: 'Exchange Credit' },
+  { bucket: 'oldGold',    modeCode: 'OldGold',    label: 'Old Gold Value' },
+  { bucket: 'scheme',     modeCode: 'Scheme',     label: 'Scheme Balance' },
+  { bucket: 'advances',   modeCode: 'Advances',   label: 'Advance Paid' },
+  { bucket: 'other',      modeCode: 'Other',      label: 'Other Credit' },
+];
 
 function HelperBalanceRow({ label, amount, modeCode, rows, isApplied, onToggle, isLoading }) {
   if (isLoading) return null;
@@ -98,6 +109,10 @@ export default function CheckoutPaymentSection({
     includeReceipts: !hideHelpers,
   });
   const { orderAdvance, isLoading: orderAdvanceLoading } = useOrderAdvance({ enabled: !hideHelpers });
+  const { advances: ticketAdvances, isLoading: ticketAdvancesLoading } = useTicketAdvances({
+    enabled: !hideHelpers && partyId === undefined,
+    partyId: customerId,
+  });
   const loyaltyMode = paymentModes.find((m) => m.modeType === LOYALTY_MODE_TYPE) ?? null;
   const {
     promotion: loyaltyPromotion, isEligible: loyaltyEligible,
@@ -132,6 +147,8 @@ export default function CheckoutPaymentSection({
   const [lastPricedTotal, setLastPricedTotal] = useState(total);
   const [lastLoyaltyQuote, setLastLoyaltyQuote] = useState(null);
   const [autoAppliedAdvanceFor, setAutoAppliedAdvanceFor] = useState(null);
+  const [autoAppliedTicketAdvancesFor, setAutoAppliedTicketAdvancesFor] = useState(null);
+  const [ticketAdvanceNotice, setTicketAdvanceNotice] = useState(null);
   const dailyCashTaken = helpers.dailyCash?.amount ?? 0;
   const cashHeadroom   = Math.max(0, APP_CONFIG.COMPLIANCE.CASH_DAILY_LIMIT - dailyCashTaken);
   const isCashBlocked  = !helpers.dailyCash?.isLoading && cashHeadroom <= 0;
@@ -306,6 +323,56 @@ export default function CheckoutPaymentSection({
       handleHelperToggle({ modeCode: 'OrderAdvance', label: 'Order Advance', amount: orderAdvance.amount, rows: [orderAdvance.row] });
     }
   }
+
+  // The advance recorded on a ticket (an existing credit chosen on it, or an advance receipt booked against it)
+  // is applied once the bill is priced: that exact document only, for no more than the ticket recorded and
+  // no more than OrnaVerse still shows left on it. Staff can switch it off like any other balance.
+  const ticketAdvancesKey = ticketAdvances.length
+    ? ticketAdvances.map((a) => `${a.transactionId}:${a.amount}`).join('|')
+    : null;
+  if (
+    ticketAdvancesKey && total > 0 && customerId && !helpers.isLoading && !ticketAdvancesLoading
+    && autoAppliedTicketAdvancesFor !== ticketAdvancesKey
+  ) {
+    setAutoAppliedTicketAdvancesFor(ticketAdvancesKey);
+    const byCategory = new Map();
+    const appliedTickets = new Set();
+    const picked = new Map(); // one entry per credit document, even if two tickets in the cart recorded the same one
+    for (const advance of ticketAdvances) {
+      for (const { bucket, modeCode, label } of TICKET_ADVANCE_BUCKETS) {
+        const row = (helpers[bucket]?.rows ?? []).find((r) => Number(r.transaction_id) === Number(advance.transactionId)
+          && (advance.documentId == null || Number(r.document_id) === Number(advance.documentId)));
+        if (!row) continue;
+        const rowKey = `${row.document_id}:${row.transaction_id}`;
+        const balance = Number(row.balance_amount) || 0;
+        const prior = picked.get(rowKey)?.amount ?? 0;
+        const usable = Math.min(balance, prior + advance.amount);
+        if (usable > 0.009) {
+          picked.set(rowKey, { modeCode, label, row, amount: usable });
+          appliedTickets.add(advance.ticketNumber);
+        }
+        break;
+      }
+    }
+    for (const { modeCode, label, row, amount } of picked.values()) {
+      const entry = byCategory.get(modeCode) ?? { modeCode, label, amount: 0, rows: [] };
+      entry.amount += amount;
+      entry.rows.push({ ...row, balance_amount: amount });
+      byCategory.set(modeCode, entry);
+    }
+    const appliedLabels = [];
+    for (const entry of byCategory.values()) {
+      if (payments.some((p) => p.isHelper && p.helperCategory === entry.modeCode)) continue;
+      handleHelperToggle(entry);
+      appliedLabels.push(entry.label);
+    }
+    if (appliedLabels.length) {
+      setTicketAdvanceNotice(`Ticket advance applied: ${appliedLabels.join(', ')} (${[...appliedTickets].join(', ')})`);
+    }
+  }
+  useEffect(() => {
+    if (ticketAdvanceNotice) toast.success(ticketAdvanceNotice, { id: 'ticket-advance-applied' });
+  }, [ticketAdvanceNotice]);
 
   useEffect(() => {
     onChange?.(emittedPayments);

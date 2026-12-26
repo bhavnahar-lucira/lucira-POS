@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { listOpenCredits } from '@/services/advanceReceiptService';
 import { formatAmountOrDash } from '@/lib/priceUtils';
 
-// The customer's open credits (credit notes, exchange and buyback credit, scheme balances) offered as the ticket's advance.
+// The customer's open credits (credit notes, exchange and buyback credit, old gold (URD) credit, scheme balances) offered as the ticket's advance.
 // Choosing one books nothing new in OrnaVerse: the credit stays on the customer's account and is applied
 // against the order at checkout, where it shows among the customer's credits. The server re-checks it.
 
@@ -40,7 +40,7 @@ export default function TicketCreditAdvance({ partyId, customerName, enabled, us
           <Wallet size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>
             Advance taken from <strong>{selected.label} {selected.documentNo}</strong> (balance {formatAmountOrDash(selected.balance)}).
-            No new receipt is booked; apply this credit against the order at checkout.
+            No new receipt is booked; checkout applies this credit against the order automatically.
           </span>
         </span>
         <Button type="button" size="sm" variant="outline" className="h-9 gap-1 bg-background" onClick={() => onSelect(null)}>

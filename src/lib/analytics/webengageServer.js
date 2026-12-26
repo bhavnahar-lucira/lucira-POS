@@ -196,13 +196,15 @@ async function postUser(body) {
  * @returns {Promise<{ ok: boolean, status?: number, body?: string, reason?: string }>}
  */
 export async function sendServerEventToWebEngage({
-  userId, anonymousId, eventName, properties = {}, eventTime,
+  userId, anonymousId, eventName, properties = {}, eventTime, staffUserId,
 }) {
   if (!isWebEngageServerConfigured()) {
     console.warn('[webengageServer] not configured (missing env vars) — dropping event', eventName);
     return { ok: false, reason: 'not_configured' };
   }
-  userId = toE164India(userId);
+  // A POS login's own profile (agent_<login>) — only ever passed by the WebEngage route, for a barcode scan made
+  // with no customer attached.
+  userId = toE164India(userId) ?? (/^agent_[a-z0-9._@-]{1,60}$/.test(staffUserId ?? '') ? staffUserId : null);
   if (!userId) {
     console.warn('[webengageServer] missing or invalid mobile userId — dropping event', eventName);
     return { ok: false, reason: 'invalid_user_id' };

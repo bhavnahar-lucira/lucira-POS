@@ -1,8 +1,8 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { useDispatch, useSelector } from 'react-redux';
+import { useDispatch, useSelector, useStore } from 'react-redux';
 import { useQuery, keepPreviousData } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { AlertTriangle, CheckCircle2, Loader2, ShoppingCart } from 'lucide-react';
@@ -128,6 +128,7 @@ export function useOrderLookups() {
 export function useTicketCartHandoff(ticket, lookups) {
   const router = useRouter();
   const dispatch = useDispatch();
+  const store = useStore();
   const cartCustomerId = useSelector(selectCartCustomerId);
   const cartItems = useSelector(selectCartItems);
   const fulfillmentOrderNo = useSelector(selectFulfillmentOrderNo);
@@ -135,6 +136,16 @@ export function useTicketCartHandoff(ticket, lookups) {
   const [isPreparing, setIsPreparing] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const busyRef = useRef(false);
+  // The move to checkout runs as a transition, so isNavigating stays true until the checkout screen is actually
+  // shown — on a slow connection that can take several seconds, and the loader covers it.
+  const [isNavigating, startNavigation] = useTransition();
+  const [handedOff, setHandedOff] = useState(false);
+  const openCheckout = () => {
+    setHandedOff(true);
+    startNavigation(() => router.push('/checkout'));
+  };
+  // Fetch the checkout screen in the background while the agent reviews the ticket, so the click opens it faster.
+  useEffect(() => { router.prefetch('/checkout'); }, [router]);
 
   const sendToCart = async (products) => {
     // Same customer's cart is billing an order: it isn't detached below, so the ticket's lines couldn't be added.
@@ -191,7 +202,10 @@ export function useTicketCartHandoff(ticket, lookups) {
     }
     // A custom line left in the saved cart (an earlier estimate, or an earlier try at this ticket) would be
     // ordered alongside this one, so only the lines built from this ticket's current data go to checkout.
-    const staleLines = (cartCustomerId === ticket.customer_party_id ? cartItems : []).filter((i) => i.customLine);
+    // Read from the store as it is NOW, not from this render: on a slow connection an earlier click on this ticket
+    // may have added its line while this one was waiting, and that line must be replaced, not added to.
+    const staleLines = selectCartItems(store.getState()).filter((i) => i.customLine
+      && (i.ticketNumber === ticket.ticket_number || cartCustomerId === ticket.customer_party_id));
     for (const stale of staleLines) {
       dispatch(removeItem({
         itemId: stale.itemId, sizeId: stale.sizeId, styleId: stale.styleId,
@@ -219,7 +233,7 @@ export function useTicketCartHandoff(ticket, lookups) {
       }));
     }
     toast.success(`Order for ${ticket.ticket_number} added to the cart.`);
-    router.push('/checkout');
+    openCheckout();
     return true;
   };
 
@@ -242,9 +256,36 @@ export function useTicketCartHandoff(ticket, lookups) {
   // This ticket's order line is already in the cart for its customer: go there instead of building it again.
   const inCart = cartCustomerId === ticket.customer_party_id
     && cartItems.some((i) => i.ticketNumber === ticket.ticket_number && i.customLine);
-  const goToCheckout = () => router.push('/checkout');
+  const goToCheckout = () => { if (!isNavigating) openCheckout(); };
+  // What the full-screen loader says, or null when nothing is running. After the hand-off only the navigation
+  // keeps it up, so a navigation that ends without leaving this page doesn't leave the screen covered.
+  const loadingLabel = isNavigating ? 'Opening checkout…'
+    : isPreparing ? "Getting the workflow team's OrnaVerse item ready…"
+      : isAttaching ? 'Logging in the customer…'
+        : isBusy && !handedOff ? 'Preparing the order…'
+          : null;
 
-  return { sendToCart, runCheckout, isAttaching, isPreparing, isBusy, inCart, goToCheckout };
+  return { sendToCart, runCheckout, isAttaching, isPreparing, isBusy, isNavigating, inCart, goToCheckout, loadingLabel };
+}
+
+/** Full-screen loader shown from the checkout click until the checkout screen opens, so agents know it's working. */
+export function CheckoutLoadingOverlay({ label }) {
+  if (!label) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-background/70 p-4 backdrop-blur-sm"
+    >
+      <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-xl border bg-background p-6 text-center shadow-lg">
+        <Loader2 size={36} className="animate-spin text-primary" aria-hidden="true" />
+        <p className="text-base font-semibold text-foreground">{label}</p>
+        <p className="text-sm text-muted-foreground">
+          This can take a few seconds on a slow connection. Please wait — there&apos;s no need to click again.
+        </p>
+      </div>
+    </div>
+  );
 }
 
 /** Blockers, OrnaVerse choices, mapping notes, figure checks and totals for one order line. */
@@ -334,7 +375,7 @@ export default function TicketOrderPanel({ ticket, partyId, onRequestChanges }) 
   const [overrides, setOverrides] = useState({});
   const chooseOverride = (key, value) => setOverrides((prev) => ({ ...prev, [key]: Number(value) }));
   const { ready: lookupsReady, lookups } = useOrderLookups();
-  const { sendToCart, runCheckout, isAttaching, isPreparing, isBusy, inCart, goToCheckout } = useTicketCartHandoff(ticket, lookups);
+  const { sendToCart, runCheckout, isAttaching, isPreparing, isBusy, isNavigating, inCart, goToCheckout, loadingLabel } = useTicketCartHandoff(ticket, lookups);
 
   const final = ticket.final_details;
   const query = useQuery({
@@ -423,8 +464,10 @@ export default function TicketOrderPanel({ ticket, partyId, onRequestChanges }) 
           </div>
         )}
         {inCart && !isBusy ? (
-          <Button type="button" className="h-11 w-full gap-1.5 sm:w-auto" onClick={goToCheckout}>
-            <ShoppingCart size={16} aria-hidden="true" /> Already in cart · Go to checkout
+          <Button type="button" className="h-11 w-full gap-1.5 sm:w-auto" disabled={isNavigating} onClick={goToCheckout}>
+            {isNavigating
+              ? <><Loader2 size={16} className="animate-spin" aria-hidden="true" /> Opening checkout…</>
+              : <><ShoppingCart size={16} aria-hidden="true" /> Already in cart · Go to checkout</>}
           </Button>
         ) : (
           <Button type="button" className="h-11 w-full gap-1.5 sm:w-auto" disabled={!canProceed || isBusy || action.isPending || isAttaching || isPreparing} onClick={handleCheckout}>
@@ -435,6 +478,7 @@ export default function TicketOrderPanel({ ticket, partyId, onRequestChanges }) 
           </Button>
         )}
       </div>
+      <CheckoutLoadingOverlay label={loadingLabel} />
     </div>
   );
 }
