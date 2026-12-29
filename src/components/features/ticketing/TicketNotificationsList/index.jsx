@@ -86,14 +86,24 @@ export default function TicketNotificationsList({ data, onNavigate }) {
       {g2dNotPossible.map((t) => (
         <NoticeRow
           onNavigate={navigate}
-          key={`notpossible-${t.item_id ?? t.ticket_number}`}
+          key={`${t.not_possible?.kind ?? 'notpossible'}-${t.item_id ?? t.ticket_number}`}
           href={noticeHref(t)}
           icon={Ban}
           tone="border-red-300 bg-red-50 text-red-900 dark:border-red-800 dark:bg-red-950/40 dark:text-red-100"
         >
-          The CAD team marked <strong>{t.ticket_number}</strong>{productText(t)}
-          {t.customer_name ? ` · ${t.customer_name}` : ''} as not possible
-          {t.not_possible?.reason ? ` (${t.not_possible.reason})` : ''}. Kindly discuss with the customer and revise &amp; resubmit.
+          {t.not_possible?.kind === 'returned' ? (
+            <>
+              The CAD team returned <strong>{t.ticket_number}</strong>{productText(t)}
+              {t.customer_name ? ` · ${t.customer_name}` : ''} to the store
+              {t.not_possible?.reason ? ` (${t.not_possible.reason})` : ''}. Kindly correct the request and resubmit.
+            </>
+          ) : (
+            <>
+              The CAD team marked <strong>{t.ticket_number}</strong>{productText(t)}
+              {t.customer_name ? ` · ${t.customer_name}` : ''} as not possible
+              {t.not_possible?.reason ? ` (${t.not_possible.reason})` : ''}. Kindly discuss with the customer and revise &amp; resubmit.
+            </>
+          )}
         </NoticeRow>
       ))}
       {g2dShared.map((t) => (

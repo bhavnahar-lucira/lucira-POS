@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import {
   AlertTriangle, ArrowRight, BadgeCheck, Calculator, CheckCircle2, ChevronDown, Clock, Factory, FilePlus2, Hash,
   MessageCircle, MessageSquareWarning, PackagePlus, PackageX, PauseCircle, Pencil, PenTool, PlayCircle, RotateCcw,
-  ShoppingBag, Timer, Wallet, XCircle,
+  ShoppingBag, Timer, Undo2, Wallet, XCircle, ClipboardPen,
 } from 'lucide-react';
 
 import { formatAmountOrDash } from '@/lib/priceUtils';
@@ -48,6 +48,8 @@ const ACTION_STYLE = {
   order_confirmed: { icon: BadgeCheck, tone: 'success' },
   g2d_rejected: { icon: MessageSquareWarning, tone: 'warning' },
   g2d_not_possible: { icon: AlertTriangle, tone: 'danger' },
+  g2d_returned: { icon: Undo2, tone: 'danger' },
+  findings_added: { icon: ClipboardPen, tone: 'store' },
   g2d_resubmitted: { icon: RotateCcw, tone: 'store' },
   design_shared: { icon: PenTool, tone: 'cad' },
   share_cad_design: { icon: PenTool, tone: 'cad' },
@@ -137,6 +139,9 @@ function actorOf(entry) {
   return { name: entry.user ?? 'CAD team', team: 'cad', teamLabel: 'CAD / workflow team' };
 }
 
+// Entries whose `changes` are the request's field edits, keyed by field: { category: { from, to }, … }.
+const SPEC_CHANGE_ACTIONS = new Set(['request_updated', 'g2d_resubmitted']);
+
 /** Field-level changes in one shape: [{ field, from, to }]. */
 function changeRows(entry) {
   const c = entry.changes;
@@ -149,7 +154,7 @@ function changeRows(entry) {
         return { field: row.field, from: from === to ? null : from, to };
       });
   }
-  if (entry.action !== 'request_updated' || !c) return [];
+  if (!SPEC_CHANGE_ACTIONS.has(entry.action) || !c) return [];
   return Object.entries(c).flatMap(([key, value]) => {
     if (key === 'reference_images_added') {
       return Array.isArray(value) && value.length ? [{ field: FIELD_LABELS[key], from: null, to: value.join(', ') }] : [];
@@ -182,12 +187,12 @@ function factsOf(entry) {
   if (c.sales_person) facts.push(['Jewelry Consultant', c.sales_person]);
   if (typeof c.items === 'number') facts.push(['Products', String(c.items)]);
   if (c.is_reorder) facts.push(['Re-order', 'Yes']);
-  if (c.category) facts.push(['Category', c.category]);
+  if (typeof c.category === 'string' && c.category) facts.push(['Category', c.category]);
   if (c.step && entry.action !== 'store_response') facts.push(['At step', plainWords(c.step)]);
   if (c.held_since) facts.push(['On hold since', dateTimeOf(c.held_since)]);
   if (c.auto) facts.push(['Resumed', 'automatically when the ticket moved on']);
   // Anything else the POS recorded on this entry, so no detail is dropped from view.
-  if (entry.action !== 'request_updated') {
+  if (!SPEC_CHANGE_ACTIONS.has(entry.action)) {
     for (const [key, value] of Object.entries(c)) {
       if (SHOWN_KEYS.has(key) || value == null || value === '' || typeof value === 'object') continue;
       facts.push([humanize(key), String(value)]);
@@ -320,7 +325,7 @@ function originalRequests(requests, history) {
     const specs = { ...(req.specs ?? {}) };
     const added = new Set();
     for (const h of [...history].reverse()) {
-      if (h.action !== 'request_updated' || (h.item_id ?? null) !== (req.item_id ?? null)) continue;
+      if (!SPEC_CHANGE_ACTIONS.has(h.action) || (h.item_id ?? null) !== (req.item_id ?? null)) continue;
       const c = h.changes ?? {};
       for (const key of REQUEST_SPEC_KEYS) {
         if (c[key] && typeof c[key] === 'object' && 'from' in c[key]) specs[key] = c[key].from;

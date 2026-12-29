@@ -18,7 +18,7 @@ import { productProblem } from '@/components/features/ticketing/TicketMultiForm'
 import { CheckoutLoadingOverlay, OrderLineReview, useOrderLookups, useTicketCartHandoff } from '@/components/features/ticketing/TicketOrderPanel';
 import {
   TicketStatusBadge, Card, InfoGrid, TextBlock, ReasonDialog, DecisionTag, FormField, FormSection, FinalDetails,
-  ReopenFinalDialog, PreviousFinalDetails, EditRequestDialog, NotPossibleNotice, ACTION_LABELS, SPEC_LABELS, designSpecRows,
+  ReopenFinalDialog, PreviousFinalDetails, EditRequestDialog, NotPossibleNotice, sentBackInfo, sendBackNote, FindingsPanel, ACTION_LABELS, SPEC_LABELS, designSpecRows,
   formatDateTime, formatProfileDate, formatSpec, designFiles, versionText, todayIso,
 } from '@/components/features/ticketing/TicketDetail';
 import AdvanceReceiptLink from '@/components/features/ticketing/AdvanceReceiptLink';
@@ -47,7 +47,7 @@ import { selectActiveStoreId } from '@/store/slices/storeSlice';
 import APP_CONFIG from '@/constants/appConfig';
 import TicketWorkflowStatus from '@/components/features/ticketing/TicketWorkflowStatus';
 import { roundTotal, workflowTotal, WORKFLOW_TOTAL_LABELS } from '@/lib/ticketing/quotePrefill';
-import { TICKET_STATUS, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS, goldKarat, minAdvance, coversMinAdvance } from '@/lib/ticketing/constants';
+import { TICKET_STATUS, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS, goldKarat, isSentBack, FINDINGS_STATUSES } from '@/lib/ticketing/constants';
 
 const MULTI_ACTION_LABELS = {
   ...ACTION_LABELS,
@@ -62,6 +62,7 @@ const ITEM_STEPS = ['Request', 'Estimate', 'Estimate approval', 'Order & advance
 const STEP_BY_STATUS = {
   // "Not possible" sends the product back to the request step (the store revises and resubmits it).
   g2d_not_possible: 0,
+  g2d_returned: 0,
   awaiting_g2d: 1,
   g2d_shared: 2,
   g2d_approved: 3,
@@ -79,17 +80,26 @@ const sumOrNull = (values) => {
   return nums.length ? nums.reduce((t, v) => t + v, 0) : null;
 };
 
-function ItemProgress({ status }) {
+function ItemProgress({ item }) {
+  const { status } = item;
   const current = STEP_BY_STATUS[status] ?? 0;
+  const sentBack = sendBackNote(item);
   return (
-    <ol className="flex items-center gap-1" aria-label="Product progress">
+    <ol className="flex items-start gap-1" aria-label="Product progress">
       {ITEM_STEPS.map((label, i) => {
         const done = i < current;
         const active = i === current;
+        // The CAD team's send-backs show on the request step: in red while it is back with the store, then as a count.
+        const backNow = i === 0 && active && sentBack.now;
         return (
-          <li key={label} className="flex flex-1 flex-col items-center gap-1" title={label}>
-            <span className={`h-1.5 w-full rounded-full ${done ? 'bg-primary' : active ? 'bg-primary/40' : 'bg-border'}`} />
-            <span className={`hidden text-[10px] leading-tight sm:block ${active ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>{label}</span>
+          <li key={label} className="flex flex-1 flex-col items-center gap-1" title={i === 0 && sentBack.past ? `${label} · ${sentBack.past}` : label}>
+            <span className={`h-1.5 w-full rounded-full ${done ? 'bg-primary' : backNow ? 'bg-red-500' : active ? 'bg-primary/40' : 'bg-border'}`} />
+            <span className={`hidden text-[10px] leading-tight sm:block ${backNow ? 'font-semibold text-red-700 dark:text-red-300' : active ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>
+              {backNow ? sentBack.now : label}
+            </span>
+            {i === 0 && !backNow && sentBack.past && (
+              <span className="hidden text-[10px] leading-tight text-red-700 sm:block dark:text-red-300">{sentBack.past}</span>
+            )}
           </li>
         );
       })}
@@ -176,9 +186,9 @@ function ProductCard({ ticket, item, partyId, run, isPending, canChange }) {
         </p>
       ) : (
         <>
-          <ItemProgress status={status} />
-          {status === TICKET_STATUS.G2D_NOT_POSSIBLE && (
-            <NotPossibleNotice info={item.not_possible} canResubmit={canChange} onResubmit={() => setDialog('resubmit')} />
+          <ItemProgress item={item} />
+          {isSentBack(status) && (
+            <NotPossibleNotice info={sentBackInfo(item)} canResubmit={canChange} onResubmit={() => setDialog('resubmit')} />
           )}
         </>
       )}
@@ -282,6 +292,12 @@ function ProductCard({ ticket, item, partyId, run, isPending, canChange }) {
 
       {(item.final_details || status === TICKET_STATUS.AWAITING_FINAL || item.final_revisions?.length > 0) && (
         <SubSection title="Final details">
+          <FindingsPanel
+            unit={item}
+            canAdd={canChange && FINDINGS_STATUSES.includes(status)}
+            isPending={isPending}
+            onSave={(text, done) => run({ action: 'add_findings', item_id: item.item_id, text }, `Findings saved for ${item.item_id} and shared with the CAD team.`, done)}
+          />
           {item.final_details ? (
             <details className="rounded-lg border border-border p-3 text-sm" open={status === TICKET_STATUS.FINAL_RECEIVED}>
               <summary className="cursor-pointer font-medium text-foreground">
@@ -420,14 +436,8 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
     };
   }));
   const [remarks, setRemarks] = useState('');
-  // The advance is mandatory: everything received on the ticket must cover 10% of every confirmed product's order
-  // amount. It starts at what is still short and follows the order amounts until staff type their own figure.
-  const confirmedBefore = isFirstConfirmation ? 0
-    : (sumOrNull(ticket.items.filter((i) => isActive(i) && i.order_details).map((i) => i.order_details.order_amount)) ?? (Number(ticket.order_details.order_amount) || 0));
-  const previousAdvance = (ticket.advances ?? []).reduce((t, a) => t + (a.amount || 0), 0);
-  const advanceShort = (all) => Math.max(0, minAdvance(confirmedBefore + all.reduce((t, l) => t + (Number(l.order_amount) || 0), 0)) - previousAdvance);
-  const [amountReceived, setAmountReceived] = useState(() => advanceReceipt?.amount ?? (advanceShort(lines) || ''));
-  const [advanceEdited, setAdvanceEdited] = useState(false);
+  // The advance is optional: the ticket can be processed without one.
+  const [amountReceived, setAmountReceived] = useState(advanceReceipt?.amount ?? '');
   const [advanceOn, setAdvanceOn] = useState(advanceReceipt?.date ?? todayIso());
   const [advancePayments, setAdvancePayments] = useState(() => advanceReceipt?.payments ?? []);
   const [isCreatingReceipt, setIsCreatingReceipt] = useState(false);
@@ -447,12 +457,7 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
   const receiptLocked = !!advanceReceiptId;
   const hasAdvance = Number(amountReceived) > 0;
   const newTotal = lines.reduce((t, l) => t + (Number(l.order_amount) || 0), 0);
-  const leastAdvance = advanceShort(lines);
-  const setOrderAmount = (n) => (e) => {
-    const next = lines.map((l, i) => (i === n ? { ...l, order_amount: e.target.value } : l));
-    setLines(next);
-    if (!advanceEdited && !receiptLocked && !advanceCredit) setAmountReceived(advanceShort(next) || '');
-  };
+  const previousAdvance = (ticket.advances ?? []).reduce((t, a) => t + (a.amount || 0), 0);
 
   const missing = [
     !orderDate && 'order date',
@@ -463,8 +468,6 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
       !l.karat && `${l.item_id} karat`,
       l.karat && !rateFor(l.karat) && `today's gold rate for ${l.karat}`,
     ]),
-    newTotal > 0 && !coversMinAdvance(previousAdvance + (Number(amountReceived) || 0), confirmedBefore + newTotal)
-      && `an advance of at least ${formatAmountOrDash(leastAdvance)} (10% of the order amount)`,
     hasAdvance && !advanceOn && 'advance received date',
   ].filter(Boolean);
   const creditPayments = advanceCredit ? [advanceCredit.payment(Number(amountReceived) || 0)] : null;
@@ -586,7 +589,7 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
           return (
             <FormSection key={l.item_id} title={productName(pendingItems[n])}>
               <FormField label="Order amount (₹)" htmlFor={`mco-amount-${n}`} required>
-                <Input id={`mco-amount-${n}`} className="h-11" type="number" min="0" inputMode="decimal" value={l.order_amount} onChange={setOrderAmount(n)} />
+                <Input id={`mco-amount-${n}`} className="h-11" type="number" min="0" inputMode="decimal" value={l.order_amount} onChange={setLine(n, 'order_amount')} />
                 {l.workflow_total && (
                   <p className="text-xs text-muted-foreground">{WORKFLOW_TOTAL_LABELS[l.workflow_total.source]}: {formatAmountOrDash(l.workflow_total.amount)}</p>
                 )}
@@ -623,7 +626,7 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
           )}
         </div>
 
-        <FormSection title={isFirstConfirmation ? 'Advance payment (whole ticket)' : leastAdvance > 0 ? 'Additional advance' : 'Additional advance (optional)'}>
+        <FormSection title={isFirstConfirmation ? 'Advance payment (whole ticket, optional)' : 'Additional advance (optional)'}>
           {receiptLocked && (
             <p className="rounded-lg bg-muted/50 p-2 text-xs text-muted-foreground sm:col-span-2">
               {advanceReceipt?.documentNo ? `Advance receipt ${advanceReceipt.documentNo}` : 'The advance receipt'} is linked in OrnaVerse — Submit attaches it to this ticket.
@@ -650,16 +653,8 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
               ))}
             </div>
           )}
-          <FormField label="Amount received (₹)" htmlFor="mco-received" required={leastAdvance > 0}>
-            <Input
-              id="mco-received" className="h-11" type="number" min={leastAdvance || 0} inputMode="decimal" disabled={receiptLocked} value={amountReceived}
-              onChange={(e) => { setAdvanceEdited(true); setAmountReceived(e.target.value); }}
-            />
-            {leastAdvance > 0 && (
-              <p className="text-xs text-muted-foreground">
-                Minimum advance: {formatAmountOrDash(leastAdvance)} (10% of the order amount{previousAdvance > 0 ? ', less the advance already received' : ''})
-              </p>
-            )}
+          <FormField label="Amount received (₹)" htmlFor="mco-received">
+            <Input id="mco-received" className="h-11" type="number" min="0" inputMode="decimal" disabled={receiptLocked} value={amountReceived} onChange={(e) => setAmountReceived(e.target.value)} />
           </FormField>
           <FormField label="Advance received date" htmlFor="mco-adv-date" required={hasAdvance}>
             <Input id="mco-adv-date" className="h-11" type="date" max={todayIso()} disabled={receiptLocked} value={advanceOn} onChange={(e) => setAdvanceOn(e.target.value)} />
@@ -708,7 +703,7 @@ function AddProductDialog({ isOpen, onOpenChange, isPending, onSave }) {
   };
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
           <DialogTitle>Add product</DialogTitle>
           <DialogDescription>The new product goes to the CAD team for its own estimate.</DialogDescription>

@@ -1,7 +1,8 @@
 'use client';
 
-import { createContext, useContext, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { usePathname, useRouter } from 'next/navigation';
 import { useSelector, useStore } from 'react-redux';
 import { useQueryClient } from '@tanstack/react-query';
 import { MessageSquareHeart, X } from 'lucide-react';
@@ -9,8 +10,10 @@ import { toast } from 'sonner';
 
 import VocForm from '@/components/features/voc/VocForm';
 import VocThankYouDialog from '@/components/features/voc/VocThankYouDialog';
-import SaleHappenedDialog, { OpenFormDialog } from '@/components/features/lossOfSale/SaleHappenedDialog';
+import SaleHappenedDialog from '@/components/features/lossOfSale/SaleHappenedDialog';
 import { getLossOfSaleConfig, recordLossOfSaleAnswer } from '@/services/lossOfSaleService';
+import { newClientId, savePending } from '@/lib/lossOfSale/pending';
+import { usePendingLossOfSale } from '@/hooks/lossOfSale/usePendingLossOfSale';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -25,6 +28,7 @@ import {
 
 const EndVisitContext = createContext(null);
 const OVERLAY_ID = 'voc-end-visit';
+const LOSS_FORM_PATH = '/loss-of-sale/new';
 
 /**
  * endVisit(onEnd): before a customer is removed by hand, offers to take their feedback.
@@ -33,8 +37,9 @@ const OVERLAY_ID = 'voc-end-visit';
  *
  * Loss of sale (admin → Loss of Sale; see lib/mongo/lossOfSale.js): when it is on for the store, "Did the sale
  * happen?" is asked first — every time, even when feedback was already given today. Yes → the feedback prompt
- * below, as before (skipped if already given today). No → the store's Google Form opens in a new tab and the visit
- * ends. Off, or its setting fails to load → exactly the feedback flow below, unchanged.
+ * below, as before (skipped if already given today). No → the visit ends and the POS's own loss of sale form opens
+ * (/loss-of-sale/new). It cannot be skipped: until it is saved, every other page sends staff back to it
+ * (lib/lossOfSale/pending.js). Off, or its setting fails to load → exactly the feedback flow below, unchanged.
  */
 export function useEndCustomerVisit() {
   return useContext(EndVisitContext);
@@ -43,12 +48,24 @@ export function useEndCustomerVisit() {
 export default function VocEndVisitProvider({ children }) {
   const reduxStore = useStore();
   const queryClient = useQueryClient();
+  const router = useRouter();
+  const pathname = usePathname();
+  const pendingLoss = usePendingLossOfSale();
   const storeId = useSelector(selectActiveStoreId);
   const storeName = useSelector(selectActiveStoreName);
   const createVoc = useCreateVoc();
   const [visit, setVisit] = useState(null);
   const [checking, setChecking] = useState(false);
   const [recording, setRecording] = useState(false);
+
+  // A loss of sale form still owed for this store: back to it from any other page.
+  const owesLossForm = !!pendingLoss && pendingLoss.storeId === storeId;
+  useEffect(() => {
+    if (owesLossForm && pathname !== LOSS_FORM_PATH) {
+      toast.info('Please fill in the loss of sale first.', { id: 'loss-of-sale-pending' });
+      router.replace(LOSS_FORM_PATH);
+    }
+  }, [owesLossForm, pathname, router]);
 
   const endVisit = async (onEnd) => {
     const state = reduxStore.getState();
@@ -79,13 +96,12 @@ export default function VocEndVisitProvider({ children }) {
       email: null,
     };
 
-    if (lossOfSale?.enabled && lossOfSale.formUrl) {
+    if (lossOfSale?.enabled) {
       setVisit({
         stage: 'sale',
         onEnd,
         purchased: today?.purchased ?? null,
         alreadyGiven: !!today?.alreadyGiven,
-        formUrl: lossOfSale.formUrl,
         customer,
       });
       return;
@@ -107,35 +123,24 @@ export default function VocEndVisitProvider({ children }) {
   // "Did the sale happen?" answered (JC picked, any warning confirmed).
   const answerSale = async ({ saleHappened, jc, warned }) => {
     const current = visit;
-    // Opened before any await, while the click still counts as the user's own — otherwise browsers block the tab.
-    let tab = null;
-    if (!saleHappened) {
-      tab = window.open(current.formUrl, '_blank');
-      if (tab) tab.opener = null;
-    }
+    const customer = { party_id: current.customer.party_id, name: current.customer.name, mobile: current.customer.mobile };
 
     setRecording(true);
+    let eventId = null;
     try {
-      await recordLossOfSaleAnswer({
-        customer: { party_id: current.customer.party_id, name: current.customer.name, mobile: current.customer.mobile },
-        jc,
-        saleHappened,
-        warned,
-        formOpened: !!tab,
-      });
+      ({ id: eventId } = await recordLossOfSaleAnswer({ customer, jc, saleHappened, warned }));
     } catch (err) {
+      // The form still has to be filled in; it is saved without the link to this answer.
       toast.error(`The answer could not be saved: ${err.message}`);
     } finally {
       setRecording(false);
     }
 
     if (!saleHappened) {
-      if (tab) {
-        toast.success('Loss of sale form opened in a new tab.');
-        finish();
-      } else {
-        setVisit((v) => ({ ...v, stage: 'open-form' }));
-      }
+      // The customer leaves the cart now, so the form keeps its own copy of who it is for.
+      savePending({ storeId, customer, jc, eventId: eventId ?? null, clientId: newClientId() });
+      finish();
+      router.push(LOSS_FORM_PATH);
       return;
     }
     if (current.alreadyGiven) {
@@ -187,7 +192,6 @@ export default function VocEndVisitProvider({ children }) {
           onCancel={() => setVisit(null)}
         />
       )}
-      <OpenFormDialog open={visit?.stage === 'open-form'} formUrl={visit?.formUrl} onDone={finish} />
 
       <Dialog open={visit?.stage === 'ask'} onOpenChange={(open) => { if (!open) setVisit(null); }}>
         <DialogContent className="sm:max-w-sm">

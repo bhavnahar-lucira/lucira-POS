@@ -2,10 +2,10 @@ import { after } from 'next/server';
 
 import { getSessionFromRequest } from '@/lib/ornaverse/session';
 import { ticketActionSchema, multiTicketActionSchema } from '@/validators/ticketSchema';
-import { TICKET_STATUS, PANEL_STATE } from '@/lib/ticketing/constants';
+import { TICKET_STATUS, PANEL_STATE, isSentBack, FINDINGS_STATUSES } from '@/lib/ticketing/constants';
 import {
   getTicketsCollection, getSessionStore, canAccessTicket, claimFiles,
-  historyEntry, toPublicTicket, saveRawCopy, notifyCloud, getTodayGoldRate, commentEntry, resubmitFields,
+  historyEntry, toPublicTicket, saveRawCopy, notifyCloud, getTodayGoldRate, commentEntry, resubmitFields, findingsFields,
 } from '@/lib/ticketing/server';
 import { ticketDesigns, g2dEstimates, effectiveStatus, requestedSpecs, isMultiTicket } from '@/lib/ticketing/normalize';
 import { buildMultiAction } from '@/lib/ticketing/multiActions';
@@ -119,9 +119,10 @@ export async function POST(request, { params }) {
         },
       };
     } else if (input.action === 'resubmit_g2d') {
-      // The CAD team marked the request "Not possible": the store revises it and sends it back for an estimate.
-      if (status !== TICKET_STATUS.G2D_NOT_POSSIBLE) {
-        return Response.json({ error: 'Only a request the CAD team marked "Not possible" can be resubmitted.' }, { status: 409 });
+      // The CAD team marked the request "Not possible" or returned it to correct: the store revises it and sends it
+      // back for an estimate.
+      if (!isSentBack(status)) {
+        return Response.json({ error: 'Only a request the CAD team marked "Not possible" or returned to the store can be resubmitted.' }, { status: 409 });
       }
       const requested = requestedSpecs(ticket);
       const specChanges = changedSpecs(requested, input.specs);
@@ -345,6 +346,16 @@ export async function POST(request, { params }) {
       update = {
         $set: { pos_order: posOrder, updated_at: now },
         $push: { history: historyEntry(session, store, 'pos_order_placed', { document_no: posOrder.document_no, net_amount: posOrder.net_amount }) },
+      };
+    } else if (input.action === 'add_findings') {
+      // The JC's findings at the final stage, kept as a remark on the ticket and logged for the CAD team.
+      if (!FINDINGS_STATUSES.includes(status)) {
+        return Response.json({ error: 'Findings can be added once the design is approved, until the order is placed.' }, { status: 409 });
+      }
+      const built = findingsFields({ session, store, text: input.text, now });
+      update = {
+        $set: { updated_at: now },
+        $push: { store_findings: built.entry, history: built.history, timeline: built.timeline },
       };
     } else if (input.action === 'add_comment') {
       return applyUpdate(col, ticket, input, {

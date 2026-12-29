@@ -3,6 +3,9 @@ export const TICKET_STATUS = {
   // The CAD team marked the estimate request "Not possible" (workflow panel status g2d_not_possible): the
   // ticket / product is back with the store, at the request step, to revise and resubmit.
   G2D_NOT_POSSIBLE:           'g2d_not_possible',
+  // The CAD team returned the estimate request to the store to correct something (workflow panel status
+  // g2d_returned, e.g. "SKU not given"): back with the store, at the request step, to correct and resubmit.
+  G2D_RETURNED:               'g2d_returned',
   G2D_SHARED:                 'g2d_shared',
   G2D_APPROVED:               'g2d_approved',
   AWAITING_CAD:               'awaiting_cad',
@@ -18,6 +21,7 @@ export const TICKET_STATUS = {
 export const TICKET_STATUS_LABELS = {
   awaiting_g2d:               'Awaiting estimate',
   g2d_not_possible:           'Not possible – revise & resubmit',
+  g2d_returned:               'Returned by CAD – correct & resubmit',
   g2d_shared:                 'Estimate shared – customer to confirm',
   g2d_approved:               'Estimate approved – awaiting order confirmation',
   awaiting_cad:               'Awaiting CAD design',
@@ -29,6 +33,13 @@ export const TICKET_STATUS_LABELS = {
   in_progress:                'In progress',
   ready_to_confirm:           'All products approved – confirm order & advance',
 };
+
+/** Statuses where the CAD team sent the request back to the store, which corrects it and resubmits. */
+export const SENT_BACK_STATUSES = ['g2d_not_possible', 'g2d_returned'];
+export const isSentBack = (status) => SENT_BACK_STATUSES.includes(status);
+
+/** The final stage, where the store can add findings: design approved (awaiting final details) or final details in. */
+export const FINDINGS_STATUSES = ['awaiting_final', 'final_received'];
 
 export const ticketStatusLabel = (status) => TICKET_STATUS_LABELS[status]
   ?? (status ? String(status).replace(/_/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : '—');
@@ -72,14 +83,3 @@ export const TICKET_ITEM_MAX_FILES = 5;
 export const MULTI_PRODUCT_TICKETS_ENABLED = process.env.NEXT_PUBLIC_TICKETING_MULTI_PRODUCT === 'true';
 
 export const itemNumber = (ticketNumber, seq) => `${ticketNumber}-${seq}`;
-
-/** A custom order is confirmed only with an advance of at least this share of its order amount (10%). */
-export const TICKET_MIN_ADVANCE_RATE = 0.1;
-/** The least advance for an order amount, rounded up to the rupee; 0 when there is no amount yet. */
-export const minAdvance = (orderAmount) => {
-  const amount = Number(orderAmount);
-  return Number.isFinite(amount) && amount > 0 ? Math.ceil(amount * TICKET_MIN_ADVANCE_RATE) : 0;
-};
-/** Whether an advance covers the minimum for an order amount (a paisa of slack for rounding). */
-export const coversMinAdvance = (advance, orderAmount) =>
-  (Number(advance) || 0) + 0.01 >= (Number(orderAmount) || 0) * TICKET_MIN_ADVANCE_RATE;

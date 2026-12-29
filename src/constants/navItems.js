@@ -1,5 +1,6 @@
 import {
   LayoutDashboard,
+  HandCoins,
   ShoppingBag,
   ShoppingCart,
   Users,
@@ -70,6 +71,7 @@ export const NAV_GROUPS = [
   {
     label: 'Engagement', icon: Megaphone, items: [
       { label: 'Voice of Lucira', href: '/voc',    icon: MessageSquareHeart },
+      { label: 'Loss of Sale',    href: '/loss-of-sale', icon: HandCoins  },
       { label: 'Frejun Calls',    href: '/frejun', icon: PhoneCall          },
       { label: 'CRM Deals',       href: '/deals',  icon: Target             },
     ],

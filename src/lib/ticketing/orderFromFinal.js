@@ -5,7 +5,7 @@ import {
   DIAMOND_ITEM_GROUP_ID, STONE_UOC_ID, STONE_UOM_ID, norm, matchLabel, resolveStone, findSize, withResolvedAttributes,
   stoneItemChoices,
 } from '@/lib/ticketing/attributeMatch';
-import { finalSku } from '@/lib/ticketing/normalize';
+import { finalSku, findingsLine } from '@/lib/ticketing/normalize';
 import APP_CONFIG from '@/constants/appConfig';
 
 // OrnaVerse's "Making Charges" operation (per gram), used when its labour rule returns nothing for a
@@ -25,12 +25,18 @@ const specNumber = (v) => {
   return m ? Number(m[1]) : null;
 };
 
-/** Design SKU and image link in the line fields OrnaVerse's Order Fulfilment shows when HO raises the PO. */
+/**
+ * Design SKU, findings and image link in the line fields OrnaVerse's Order Fulfilment shows when HO raises the PO.
+ * Findings are the workflow's (final details) and the store's remarks, cut short so the line stays readable.
+ */
 export function ticketLineNotes(final, ticket) {
   const sku = finalSku(final);
   const image = final?.lineItem?.image || null;
   const ref = ticket?.ticket_number ?? ticket?.item_id;
-  const description = [sku && `SKU ${sku}`, ref && `Ticket ${ref}`].filter(Boolean).join(' | ');
+  const findings = findingsLine({ final_details: final, store_findings: ticket?.store_findings });
+  const description = [
+    sku && `SKU ${sku}`, ref && `Ticket ${ref}`, findings && `Findings: ${findings.length > 200 ? `${findings.slice(0, 199)}…` : findings}`,
+  ].filter(Boolean).join(' | ');
   return {
     ...(description && { user_description: description }),
     ...(image && { narration: `Design image: ${image}` }),

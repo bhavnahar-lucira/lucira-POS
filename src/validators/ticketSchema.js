@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { TICKET_MAX_FILES, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS, minAdvance, coversMinAdvance } from '@/lib/ticketing/constants';
+import { TICKET_MAX_FILES, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS } from '@/lib/ticketing/constants';
 import { ticketCategoryName } from '@/lib/ticketing/categoryName';
 
 const text = (max = 100) => z.string().trim().max(max);
@@ -119,10 +119,6 @@ export const confirmOrderSchema = z.object({
   if (o.expected_delivery_date <= o.order_date) {
     ctx.addIssue({ code: 'custom', message: 'Expected delivery must be after the order date', path: ['expected_delivery_date'] });
   }
-  // No custom order goes through without an advance of at least 10% of the order amount.
-  if (!coversMinAdvance(o.amount_received, o.order_amount)) {
-    ctx.addIssue({ code: 'custom', message: `Collect an advance of at least ₹${minAdvance(o.order_amount)} (10% of the order amount)`, path: ['amount_received'] });
-  }
   if (!o.amount_received) return;
   if (!o.advance_received_on) ctx.addIssue({ code: 'custom', message: 'Select the advance received date', path: ['advance_received_on'] });
   if (!o.payments.length) {
@@ -205,6 +201,9 @@ const confirmTicketOrderSchema = z.object({
   if (!o.advance_receipt_id && !o.advance_credit) ctx.addIssue({ code: 'custom', message: 'The advance receipt was not created', path: ['advance_receipt_id'] });
 }).transform((o) => (o.amount_received ? o : { ...o, advance_received_on: null, advance_receipt_id: null, advance_credit: null, payments: [] }));
 
+// Findings the jewellery consultant types at the final stage (screw back, lock, chain length…): kept as a remark.
+const findingsText = text(1000).min(2, 'Write the findings');
+
 const holdActions = [
   z.object({ action: z.literal('hold'), reason: text(1000).min(3, 'Enter why the ticket is on hold') }),
   z.object({ action: z.literal('resume') }),
@@ -255,6 +254,7 @@ export const multiTicketActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('cancel'), reason: text(1000).min(3, 'Enter the cancellation reason') }),
   z.object({ action: z.literal('order_placed'), transaction_id: z.coerce.number().int().positive() }),
   z.object({ action: z.literal('add_comment'), item_id: itemId.nullable().default(null), text: text(2000).min(1, 'Write a comment') }),
+  z.object({ action: z.literal('add_findings'), item_id: itemId, text: findingsText }),
   ...holdActions,
 ]);
 
@@ -295,5 +295,6 @@ export const ticketActionSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('cancel'), reason: text(1000).min(3, 'Enter the cancellation reason') }),
   z.object({ action: z.literal('order_placed'), transaction_id: z.coerce.number().int().positive() }),
   z.object({ action: z.literal('add_comment'), item_id: z.null().default(null), text: text(2000).min(1, 'Write a comment') }),
+  z.object({ action: z.literal('add_findings'), text: findingsText }),
   ...holdActions,
 ]);

@@ -326,6 +326,12 @@ export const QUERY_KEYS = {
     SKIPS:  (filters) => ['voc', 'skips', filters],
   },
 
+  LOSS_OF_SALE: {
+    ALL:       () => ['loss-of-sale'],
+    LIST:      (filters) => ['loss-of-sale', 'list', filters],
+    QUESTIONS: () => ['loss-of-sale', 'questions'],
+  },
+
   FREJUN: {
     CALLS:     (params) => ['frejun', 'calls', params],
     ANALYTICS: (params) => ['frejun', 'analytics', params],

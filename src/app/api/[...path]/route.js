@@ -135,14 +135,26 @@ function refreshBuyerDocumentAfterSave(session, resolvedPath, body) {
 }
 
 async function resolveSwitchedCompanyId(session, body) {
+  let companyId;
   try {
-    const companyId = Number(JSON.parse(Buffer.from(body).toString('utf-8')).company_id);
-    const authorized = await getAuthorizedCompanyIds(session);
-    return authorized.has(companyId) ? companyId : null;
+    companyId = Number(JSON.parse(Buffer.from(body).toString('utf-8')).company_id);
   } catch (err) {
-    console.error('[api proxy] could not record switched company', err);
+    console.error('[api proxy] could not read switched company', err);
     return null;
   }
+  // The store is only recorded once OrnaVerse confirms this login may use it. A single network timeout here used
+  // to leave the session with no store at all (the screen still shows it, but every server check that needs the
+  // store — loss of sale, ticket notices… — saw none), so the check is retried before giving up.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const authorized = await getAuthorizedCompanyIds(session);
+      return authorized.has(companyId) ? companyId : null;
+    } catch (err) {
+      console.error(`[api proxy] could not record switched company (attempt ${attempt} of 3)`, err?.message ?? err);
+      if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+    }
+  }
+  return null;
 }
 
 // Security audit finding (Medium, 2026-10-05): this proxy forwarded ANY

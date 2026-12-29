@@ -66,6 +66,8 @@ export function effectiveStatus(ticket, designs = ticketDesigns(ticket), g2d = g
   if (ticket.pos_order?.transaction_id) return TICKET_STATUS.ORDER_PLACED;
   // Set by the workflow panel's "Not possible" (only at the estimate request); cleared by the store's resubmit.
   if (ticket.status === TICKET_STATUS.G2D_NOT_POSSIBLE) return TICKET_STATUS.G2D_NOT_POSSIBLE;
+  // Set by the panel's "Return to store" (e.g. SKU not given); cleared the same way, by the store's resubmit.
+  if (ticket.status === TICKET_STATUS.G2D_RETURNED) return TICKET_STATUS.G2D_RETURNED;
   const design = designs[0];
   if (design) {
     if (!design.customer_decision) return TICKET_STATUS.AWAITING_CUSTOMER_FEEDBACK;
@@ -96,11 +98,51 @@ export function notPossibleInfo(ticket) {
   const reason = ticket.not_possible_reason ?? last?.note ?? null;
   if (!last && !reason) return null;
   return {
+    kind: 'not_possible',
     reason,
     by: last?.author ?? ticket.not_possible_by ?? 'CAD team',
     at: last?.at ?? ticket.not_possible_at ?? null,
     count: Number(ticket.not_possible_count) || 1,
   };
+}
+
+/**
+ * The latest "Returned to store" from the CAD team for a ticket / product: { kind, reason, comment, cad_person, by,
+ * at, count }, or null. The panel keeps it on the record (g2d_return_*) and logs a g2d_returned history entry with
+ * the picked reasons and a comment.
+ */
+export function returnedInfo(ticket) {
+  const last = [...(ticket.history ?? [])].reverse().find((h) => h.action === 'g2d_returned');
+  const reason = ticket.g2d_return_reason ?? last?.note ?? null;
+  if (!last && !reason) return null;
+  return {
+    kind: 'returned',
+    reason,
+    reasons: last?.return_reasons ?? [],
+    comment: last?.return_comment ?? null,
+    cad_person: ticket.g2d_return_cad_person ?? last?.cad_person ?? null,
+    by: ticket.g2d_returned_by ?? last?.author ?? 'CAD team',
+    at: ticket.g2d_returned_at ?? last?.at ?? null,
+    count: Number(ticket.g2d_return_count) || 1,
+  };
+}
+
+// The workflow panel writes "n#a" (or NA / blank) when no finding was given.
+const NO_FINDING = /^(n\s*[#/.]?\s*a|none|nil|-+|—)?$/i;
+
+/** The finding the workflow team sent with the final details (`production.finding`), or null when none was given. */
+export function workflowFinding(unit) {
+  const finding = (unit?.final_details ?? unit?.estimation)?.production?.finding;
+  return typeof finding === 'string' && !NO_FINDING.test(finding.trim()) ? finding.trim() : null;
+}
+
+/** The findings remarks the store added at the final stage, oldest first: [{ text, at, by, store_code }]. */
+export const storeFindings = (unit) => (Array.isArray(unit?.store_findings) ? unit.store_findings : []);
+
+/** All findings for a ticket / product as one line (the workflow's, then the store's remarks), or null. */
+export function findingsLine(unit) {
+  const all = [workflowFinding(unit), ...storeFindings(unit).map((f) => f.text)].filter(Boolean);
+  return all.length ? all.join('; ') : null;
 }
 
 /** G2D estimate rounds shared by the panel, newest first. */
@@ -225,6 +267,7 @@ function toPublicItem(ticket, item) {
     reference_images: item.reference_images ?? [],
     status: effectiveStatus(view, designs, g2d, { requireConfirmation: true }),
     not_possible: notPossibleInfo(item),
+    returned: returnedInfo(item),
     panel_status: item.status ?? null,
     panel_status_label: item.status_label ?? null,
     designs,
@@ -234,6 +277,7 @@ function toPublicItem(ticket, item) {
     latest_cad_remark: latestCadRemark(item, ticket, g2d.map((e) => e.note)),
     final_details: finalDetails(item),
     final_revisions: item.final_revisions ?? [],
+    store_findings: item.store_findings ?? [],
     order_details: item.order_details ?? null,
     awaiting_cad_since: item.awaiting_cad_since ?? null,
     created_at: item.created_at ?? null,
@@ -244,7 +288,7 @@ function toPublicItem(ticket, item) {
 }
 
 const STAGE_ORDER = [
-  TICKET_STATUS.G2D_NOT_POSSIBLE, TICKET_STATUS.AWAITING_G2D, TICKET_STATUS.G2D_SHARED, TICKET_STATUS.G2D_APPROVED, TICKET_STATUS.AWAITING_CAD,
+  TICKET_STATUS.G2D_NOT_POSSIBLE, TICKET_STATUS.G2D_RETURNED, TICKET_STATUS.AWAITING_G2D, TICKET_STATUS.G2D_SHARED, TICKET_STATUS.G2D_APPROVED, TICKET_STATUS.AWAITING_CAD,
   TICKET_STATUS.AWAITING_CUSTOMER_FEEDBACK, TICKET_STATUS.AWAITING_FINAL, TICKET_STATUS.FINAL_RECEIVED,
 ];
 
@@ -348,6 +392,7 @@ function toPublicSingleTicket(ticket) {
     ...rest,
     status: effectiveStatus(ticket, designs, g2d),
     not_possible: notPossibleInfo(ticket),
+    returned: returnedInfo(ticket),
     designs,
     latest_design_label: designs[0]?.label ?? null,
     cad_remarks: ticket.cadRemarks ?? null,

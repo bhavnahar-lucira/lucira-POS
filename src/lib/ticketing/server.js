@@ -139,6 +139,25 @@ export function historyEntry(session, store, action, changes = null) {
 }
 
 /**
+ * A store's findings remark at the final stage: the entry kept on the ticket / product (`store_findings`), and the
+ * history and timeline entries in the workflow panel's own shape, so the CAD team sees it in both.
+ */
+export function findingsFields({ session, store, text, now }) {
+  const by = `${session.username} (STORE)`;
+  return {
+    entry: { text, at: now, by: session.username, store_code: store?.company_code ?? null },
+    history: {
+      ...historyEntry(session, store, 'findings_added', null),
+      title: 'Findings added by Store',
+      author: by,
+      from_to: 'Store POS Team → CAD Team',
+      note: text,
+    },
+    timeline: { stage: 'findings_added', title: 'Findings added by Store', description: text, actor: by, timestamp: now },
+  };
+}
+
+/**
  * Fields for the store's "Revise & resubmit" after the CAD team marked a request "Not possible" — the same
  * fields the workflow panel's own resubmit (store_resubmit_g2d) writes, so the ticket / product is a
  * "G2D estimate requested" with CAD again on both sides. `set` holds plain field names (prefix them for an item).
@@ -167,7 +186,7 @@ export function resubmitFields({ session, store, source, specChanges, remarks, n
       ...historyEntry(session, store, 'g2d_resubmitted', changes),
       title: 'Revised & resubmitted by Store',
       author: by,
-      from_to: 'Not possible → G2D estimate requested',
+      from_to: `${source.status === 'g2d_returned' ? 'Returned by CAD' : 'Not possible'} → G2D estimate requested`,
       note: remarks,
     },
     timeline: { stage: 'g2d_requested', title: 'Revised & Resubmitted', description: remarks, actor: by, timestamp: now },

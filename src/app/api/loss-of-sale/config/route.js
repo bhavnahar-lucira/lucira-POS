@@ -1,7 +1,7 @@
 import { getSessionFromRequest } from '@/lib/ornaverse/session';
 import { getLossOfSaleConfig } from '@/lib/mongo/lossOfSale';
 
-// Is loss of sale on for the signed-in store, and its Google Form link (see lib/mongo/lossOfSale.js).
+// Is loss of sale on for the signed-in store (see lib/mongo/lossOfSale.js).
 // The store comes from the signed session, never from the request.
 export async function GET(request) {
   const session = await getSessionFromRequest(request);

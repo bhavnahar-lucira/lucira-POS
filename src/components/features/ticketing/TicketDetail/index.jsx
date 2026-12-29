@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { Ban, Check, CheckCircle2, MessageSquareWarning, Pencil, Send, XCircle } from 'lucide-react';
+import { Ban, Check, CheckCircle2, ClipboardPen, MessageSquareWarning, Pencil, Send, Undo2, XCircle } from 'lucide-react';
 
 import TicketFileThumb from '@/components/features/ticketing/TicketFileThumb';
 import TicketOrderPanel from '@/components/features/ticketing/TicketOrderPanel';
@@ -23,8 +23,8 @@ import { useTicketAction } from '@/hooks/ticketing/useTickets';
 import { useMetalRates } from '@/hooks/settings/useMetalRates';
 import { useAttributeOptions, useKaratOptions } from '@/hooks/catalog/useCatalogFilterOptions';
 import APP_CONFIG from '@/constants/appConfig';
-import { TICKET_STATUS, advanceModeFields, goldKarat, ticketStatusLabel, minAdvance, coversMinAdvance } from '@/lib/ticketing/constants';
-import { finalSku } from '@/lib/ticketing/normalize';
+import { TICKET_STATUS, FINDINGS_STATUSES, advanceModeFields, goldKarat, ticketStatusLabel, isSentBack } from '@/lib/ticketing/constants';
+import { finalSku, workflowFinding, storeFindings } from '@/lib/ticketing/normalize';
 import { useSelector } from 'react-redux';
 import BankPosSelect from '@/components/features/checkout/BankPosSelect';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -46,6 +46,7 @@ import { roundTotal, workflowTotal, WORKFLOW_TOTAL_LABELS } from '@/lib/ticketin
 export const STATUS_TONES = {
   awaiting_g2d: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200',
   g2d_not_possible: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
+  g2d_returned: 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200',
   g2d_shared: 'bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200',
   awaiting_cad: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200',
   awaiting_customer_feedback: 'bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200',
@@ -71,6 +72,7 @@ const STAGES = [
 const STAGE_BY_STATUS = {
   // "Not possible" sends the ticket back to the request step (the store revises and resubmits it).
   g2d_not_possible: 0,
+  g2d_returned: 0,
   awaiting_g2d: 1,
   g2d_shared: 2,
   awaiting_cad: 3,
@@ -87,6 +89,8 @@ export const ACTION_LABELS = {
   g2d_approved: 'Customer approved estimate – order confirmed',
   g2d_rejected: 'Estimate changes requested',
   g2d_not_possible: 'CAD team: estimate not possible – sent back to the store',
+  g2d_returned: 'CAD team returned the request to the store to correct',
+  findings_added: 'Findings added by the store',
   g2d_resubmitted: 'Request revised & resubmitted to the CAD team',
   design_shared: 'Design shared by CAD team',
   share_cad_design: 'CAD design shared by CAD team',
@@ -144,28 +148,50 @@ export function TicketStatusBadge({ status, label }) {
   );
 }
 
-function StageTracker({ status }) {
+/**
+ * What the CAD team's send-backs did to the request step, for the progress trackers: `now` while the request is back
+ * with the store ("Returned by CAD" / "Not possible"), `past` as a count of earlier ones ("Returned 1×").
+ */
+export function sendBackNote(unit) {
+  const status = unit?.status;
+  const now = status === TICKET_STATUS.G2D_RETURNED ? 'Returned by CAD' : status === TICKET_STATUS.G2D_NOT_POSSIBLE ? 'Not possible' : null;
+  const past = [
+    unit?.returned && `Returned ${unit.returned.count}×`,
+    unit?.not_possible && `Not possible ${unit.not_possible.count}×`,
+  ].filter(Boolean).join(' · ');
+  return { now, past: past || null };
+}
+
+function StageTracker({ status, ticket }) {
   const current = STAGE_BY_STATUS[status] ?? 0;
+  const sentBack = sendBackNote(ticket);
   return (
     <ol className="flex items-start overflow-x-auto rounded-xl border border-border bg-card p-4 sm:p-5">
       {STAGES.map((stage, i) => {
         const done = i < current || (status === TICKET_STATUS.ORDER_PLACED && i === current);
         const active = i === current && !done;
+        const backNow = i === 0 && active && sentBack.now;
         return (
           <li key={stage.key} className="flex min-w-24 flex-1 flex-col items-center gap-1.5 text-center">
             <div className="flex w-full items-center">
               <span className={`h-0.5 flex-1 ${i === 0 ? 'invisible' : i <= current ? 'bg-primary' : 'bg-border'}`} />
               <span
                 className={`flex size-7 shrink-0 items-center justify-center rounded-full border-2 text-xs font-semibold ${done ? 'border-primary bg-primary text-primary-foreground'
+                  : backNow ? 'border-red-500 bg-red-50 text-red-700 dark:bg-red-950/40 dark:text-red-300'
                   : active ? 'border-primary bg-background text-primary'
                     : 'border-border bg-background text-muted-foreground'}`}
                 aria-current={active ? 'step' : undefined}
               >
-                {done ? <Check size={14} aria-hidden="true" /> : i + 1}
+                {done ? <Check size={14} aria-hidden="true" /> : backNow ? <Undo2 size={14} aria-hidden="true" /> : i + 1}
               </span>
               <span className={`h-0.5 flex-1 ${i === STAGES.length - 1 ? 'invisible' : i < current ? 'bg-primary' : 'bg-border'}`} />
             </div>
             <span className={`px-1 text-xs ${active ? 'font-semibold text-foreground' : 'text-muted-foreground'}`}>{stage.label}</span>
+            {i === 0 && (backNow || sentBack.past) && (
+              <span className="px-1 text-[11px] leading-tight text-red-700 dark:text-red-300">
+                {backNow ? sentBack.now : sentBack.past}
+              </span>
+            )}
           </li>
         );
       })}
@@ -284,6 +310,67 @@ const formatQty = (value, unit) => (value == null || value === '' ? '—' : `${v
 
 const LABOUR_TYPE_LABELS = { per_gram: 'Per gram', percentage: 'Percentage', fixed: 'Fixed' };
 
+// The panel writes "n#a" / "NA" for a production field it has no value for.
+const productionText = (v, empty = '—') => {
+  const text = typeof v === 'string' ? v.trim() : v == null ? '' : String(v);
+  if (!text || /^(n\s*[#/.]?\s*a)$/i.test(text)) return empty;
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+/**
+ * Findings at the final stage: the workflow's (from the final details) and the remarks the store typed. While the
+ * product is at the final stage (`canAdd`) the jewellery consultant can type more; each one is saved as a remark,
+ * logged in the history and the workflow timeline, and goes on the order line.
+ */
+export function FindingsPanel({ unit, canAdd, onSave, isPending }) {
+  const [text, setText] = useState('');
+  const fromWorkflow = workflowFinding(unit);
+  const remarks = storeFindings(unit);
+  const save = () => onSave(text.trim(), () => setText(''));
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
+      <span className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        <ClipboardPen size={14} aria-hidden="true" /> Findings
+      </span>
+      <p>
+        <span className="text-muted-foreground">From the workflow team: </span>
+        {fromWorkflow ?? (unit?.final_details ? 'Not given' : 'Comes with the final details')}
+      </p>
+      {remarks.length > 0 && (
+        <ul className="flex flex-col gap-1.5">
+          {remarks.map((r, i) => (
+            <li key={`${r.at}-${i}`} className="rounded-md bg-muted/50 p-2">
+              <p className="whitespace-pre-line">{r.text}</p>
+              <p className="text-xs text-muted-foreground">Store remark · {r.by}{r.store_code ? ` (${r.store_code})` : ''} · {formatDateTime(r.at)}</p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {canAdd && (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`findings-${unit?.item_id ?? unit?.ticket_number}`} className="text-sm">
+            Add findings (screw back, lock, chain length… anything the order needs)
+          </Label>
+          <Textarea
+            id={`findings-${unit?.item_id ?? unit?.ticket_number}`}
+            rows={2}
+            maxLength={1000}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="e.g. Screw back for both earrings"
+          />
+          <div>
+            <Button type="button" className="h-10 gap-1.5" disabled={isPending || text.trim().length < 2} onClick={save}>
+              <Send size={16} aria-hidden="true" /> {isPending ? 'Saving…' : 'Save findings'}
+            </Button>
+          </div>
+          <p className="text-xs text-muted-foreground">Saved as a remark on the ticket, shown to the CAD team in the timeline and added to the order line.</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function FinalDetails({ details }) {
   const { lineItem = {}, metal, stones = [], labour } = details;
   return (
@@ -360,6 +447,22 @@ export function FinalDetails({ details }) {
         </div>
       )}
 
+      {details.production && (
+        <div className="flex flex-col gap-2">
+          <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Production</span>
+          <InfoGrid
+            items={[
+              ['Findings', workflowFinding({ final_details: details }) ?? 'Not given'],
+              ['Vendor', productionText(details.production.vendor_name)],
+              ['Rhodium', [productionText(details.production.rhodium_required), productionText(details.production.rhodium_type, '')].filter(Boolean).join(' · ')],
+              ['Finishing', productionText(details.production.finishing)],
+              ['With chain', productionText(details.production.with_chain)],
+              ['Solitaire', productionText(details.production.is_solitaire)],
+            ]}
+          />
+        </div>
+      )}
+
       <div className="flex flex-col gap-1.5 rounded-lg bg-muted/50 p-3 text-sm">
         {[
           ['Sub total (excl. GST)', details.subTotal],
@@ -384,29 +487,24 @@ export function FinalDetails({ details }) {
 function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, advanceReceipt, onReceiptCreated }) {
   const requested = ticket.requested_specs ?? {};
   const advanceReceiptId = advanceReceipt?.id ?? null;
-  const [order, setOrder] = useState(() => {
+  const [order, setOrder] = useState(() => ({
+    order_date: todayIso(),
     // Prefilled with the workflow's total excluding GST; staff can change it.
-    const orderAmount = workflowTotal(ticket) ? String(workflowTotal(ticket).amount) : '';
-    return {
-      order_date: todayIso(),
-      order_amount: orderAmount,
-      // The advance is mandatory: it starts at 10% of the order amount and follows it until staff type their own figure.
-      amount_received: advanceReceipt?.amount ?? (minAdvance(orderAmount) || ''),
-      advance_received_on: advanceReceipt?.date ?? todayIso(),
-      payment_mode_id: '',
-      bank_pos_id: '',
-      reference_no: '',
-      expected_delivery_date: '',
-      karat: ticket.specs?.karat ?? requested.karat ?? '',
-      metal: ticket.specs?.metal ?? requested.metal ?? '',
-      size: ticket.specs?.size ?? requested.size ?? '',
-      description: ticket.specs?.description ?? requested.description ?? '',
-      remarks: '',
-    };
-  });
+    order_amount: workflowTotal(ticket) ? String(workflowTotal(ticket).amount) : '',
+    // The advance is optional: the ticket can be processed without one.
+    amount_received: advanceReceipt?.amount ?? '',
+    advance_received_on: advanceReceipt?.date ?? todayIso(),
+    payment_mode_id: '',
+    bank_pos_id: '',
+    reference_no: '',
+    expected_delivery_date: '',
+    karat: ticket.specs?.karat ?? requested.karat ?? '',
+    metal: ticket.specs?.metal ?? requested.metal ?? '',
+    size: ticket.specs?.size ?? requested.size ?? '',
+    description: ticket.specs?.description ?? requested.description ?? '',
+    remarks: '',
+  }));
   const set = (key) => (e) => setOrder({ ...order, [key]: e?.target ? e.target.value : e });
-  const [advanceEdited, setAdvanceEdited] = useState(false);
-  const leastAdvance = minAdvance(order.order_amount);
 
   const { options: metalOptions } = useAttributeOptions(APP_CONFIG.ATTRIBUTE_TYPES.METAL_COLOR);
   const { options: karatOptions } = useKaratOptions();
@@ -433,8 +531,6 @@ function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, a
     order.expected_delivery_date && order.order_date && order.expected_delivery_date <= order.order_date && 'expected delivery date after the order date',
     !order.karat && 'karat',
     !goldRate && "today's gold rate",
-    Number(order.order_amount) > 0 && !coversMinAdvance(order.amount_received, order.order_amount)
-      && `an advance of at least ${formatAmountOrDash(leastAdvance)} (10% of the order amount)`,
     hasAdvance && !order.advance_received_on && 'advance received date',
   ].filter(Boolean);
   const creditPayments = advanceCredit ? [advanceCredit.payment(Number(order.amount_received) || 0)] : null;
@@ -548,14 +644,7 @@ function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, a
             <Input id="co-date" className="h-11" type="date" max={todayIso()} value={order.order_date} onChange={set('order_date')} />
           </FormField>
           <FormField label="Order amount (₹)" htmlFor="co-amount" required>
-            <Input
-              id="co-amount" className="h-11" type="number" min="0" inputMode="decimal" value={order.order_amount}
-              onChange={(e) => {
-                const value = e.target.value;
-                const follow = !advanceEdited && !receiptLocked && !advanceCredit;
-                setOrder((o) => ({ ...o, order_amount: value, ...(follow && { amount_received: minAdvance(value) || '' }) }));
-              }}
-            />
+            <Input id="co-amount" className="h-11" type="number" min="0" inputMode="decimal" value={order.order_amount} onChange={set('order_amount')} />
             {workflowTotal(ticket) && (
               <p className="text-xs text-muted-foreground">{WORKFLOW_TOTAL_LABELS[workflowTotal(ticket).source]}: {formatAmountOrDash(workflowTotal(ticket).amount)}</p>
             )}
@@ -589,7 +678,7 @@ function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, a
           </FormField>
         </FormSection>
 
-        <FormSection title="Advance payment">
+        <FormSection title="Advance payment (optional)">
           {receiptLocked && (
             <p className="rounded-lg bg-muted/50 p-2 text-xs text-muted-foreground sm:col-span-2">
               {advanceReceipt?.documentNo ? `Advance receipt ${advanceReceipt.documentNo}` : 'The advance receipt'} is linked
@@ -624,14 +713,8 @@ function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, a
               ))}
             </div>
           )}
-          <FormField label="Amount received (₹)" htmlFor="co-received" required>
-            <Input
-              id="co-received" className="h-11" type="number" min={leastAdvance || 0} inputMode="decimal" disabled={receiptLocked} value={order.amount_received}
-              onChange={(e) => { setAdvanceEdited(true); set('amount_received')(e); }}
-            />
-            {leastAdvance > 0 && (
-              <p className="text-xs text-muted-foreground">Minimum advance: {formatAmountOrDash(leastAdvance)} (10% of the order amount)</p>
-            )}
+          <FormField label="Amount received (₹)" htmlFor="co-received">
+            <Input id="co-received" className="h-11" type="number" min="0" inputMode="decimal" disabled={receiptLocked} value={order.amount_received} onChange={set('amount_received')} />
           </FormField>
           <FormField label="Advance received date" htmlFor="co-adv-date" required={hasAdvance}>
             <Input id="co-adv-date" className="h-11" type="date" max={todayIso()} disabled={receiptLocked} value={order.advance_received_on} onChange={set('advance_received_on')} />
@@ -739,21 +822,32 @@ export function PreviousFinalDetails({ revisions }) {
 }
 
 /** Why the CAD team marked this ticket / product "Not possible", and what the store does next. */
+/** The CAD team's latest send-back of a request: "Not possible" or "Returned to store" (kind 'returned'). */
+export const sentBackInfo = (unit) => (unit?.status === TICKET_STATUS.G2D_RETURNED ? unit.returned ?? { kind: 'returned' } : unit?.not_possible);
+
 export function NotPossibleNotice({ info, onResubmit, canResubmit = true }) {
+  const returned = info?.kind === 'returned';
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 dark:border-red-900 dark:bg-red-950/40 dark:text-red-100">
       <p className="flex items-center gap-1.5 font-semibold">
-        <Ban size={16} aria-hidden="true" /> The CAD team marked this request as not possible
+        {returned
+          ? <><Undo2 size={16} aria-hidden="true" /> The CAD team returned this request to the store to correct</>
+          : <><Ban size={16} aria-hidden="true" /> The CAD team marked this request as not possible</>}
       </p>
       {info?.reason && <p className="whitespace-pre-line">Reason: {info.reason}</p>}
       <p className="text-xs opacity-80">
-        {[info?.by, info?.at ? formatDateTime(info.at) : null, info?.count > 1 ? `${info.count} times so far` : null].filter(Boolean).join(' · ')}
+        {[returned && info?.cad_person ? `CAD: ${info.cad_person}` : null, info?.by, info?.at ? formatDateTime(info.at) : null,
+          info?.count > 1 ? `${info.count} times so far` : null].filter(Boolean).join(' · ')}
       </p>
-      <p>Discuss alternatives with the customer, revise the request and resubmit it for a fresh estimate — or cancel it.</p>
+      <p>
+        {returned
+          ? 'Correct what the CAD team asked for (check the comments too), then resubmit the request for the estimate — or cancel it.'
+          : 'Discuss alternatives with the customer, revise the request and resubmit it for a fresh estimate — or cancel it.'}
+      </p>
       {canResubmit && onResubmit && (
         <div>
           <Button type="button" className="h-10 gap-1.5" onClick={onResubmit}>
-            <Send size={16} aria-hidden="true" /> Revise & resubmit
+            <Send size={16} aria-hidden="true" /> {returned ? 'Correct & resubmit' : 'Revise & resubmit'}
           </Button>
         </div>
       )}
@@ -770,20 +864,23 @@ export function EditRequestDialog({ ticket, isOpen, onOpenChange, isPending, onS
   const [files, setFiles] = useState([]);
   const [remarks, setRemarks] = useState('');
   const remarksOk = remarks.trim().length >= 5;
+  const returned = sentBackInfo(ticket)?.kind === 'returned';
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-5xl">
         <DialogHeader>
-          <DialogTitle>{resubmit ? 'Revise & resubmit to the CAD team' : 'Update request'}</DialogTitle>
+          <DialogTitle>{!resubmit ? 'Update request' : returned ? 'Correct & resubmit to the CAD team' : 'Revise & resubmit to the CAD team'}</DialogTitle>
           <DialogDescription>
-            {resubmit
+            {resubmit && returned
+              ? 'Correct what the CAD team asked for, note what you changed, and send it back for the estimate. Recorded in the ticket history.'
+              : resubmit
               ? 'Change what the customer agreed to, note what was discussed, and send it back for a fresh estimate. Recorded in the ticket history.'
               : 'Changes are sent to the CAD team and recorded in the ticket history.'}
           </DialogDescription>
         </DialogHeader>
-        {resubmit && ticket.not_possible?.reason && (
+        {resubmit && sentBackInfo(ticket)?.reason && (
           <p className="rounded-lg bg-red-50 p-3 text-sm text-red-900 dark:bg-red-950/40 dark:text-red-100">
-            CAD team&apos;s reason: {ticket.not_possible.reason}
+            CAD team&apos;s reason: {sentBackInfo(ticket).reason}
           </p>
         )}
         <TicketRequestFields
@@ -896,7 +993,7 @@ export default function TicketDetail({ ticket, partyId }) {
           {ticket.cancel_reason && <p className="text-foreground whitespace-pre-line">Reason: {ticket.cancel_reason}</p>}
         </div>
       ) : (
-        <StageTracker status={status} />
+        <StageTracker status={status} ticket={ticket} />
       )}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -904,13 +1001,13 @@ export default function TicketDetail({ ticket, partyId }) {
           <StepCard
             step={1}
             title="Customer requirement"
-            isCurrent={status === TICKET_STATUS.AWAITING_G2D || status === TICKET_STATUS.G2D_NOT_POSSIBLE}
-            prompt={status === TICKET_STATUS.G2D_NOT_POSSIBLE
+            isCurrent={status === TICKET_STATUS.AWAITING_G2D || isSentBack(status)}
+            prompt={isSentBack(status)
               ? null
               : "Waiting for the CAD team's estimate. The request can still be updated until it is shared."}
-            actions={status === TICKET_STATUS.G2D_NOT_POSSIBLE ? (
+            actions={isSentBack(status) ? (
               <Button type="button" className="h-11 gap-1.5" onClick={() => setDialog('resubmit')}>
-                <Send size={16} aria-hidden="true" /> Revise & resubmit
+                <Send size={16} aria-hidden="true" /> {status === TICKET_STATUS.G2D_RETURNED ? 'Correct & resubmit' : 'Revise & resubmit'}
               </Button>
             ) : (
               <Button type="button" variant="outline" className="h-11 gap-1.5" onClick={() => setDialog('edit')}>
@@ -918,7 +1015,7 @@ export default function TicketDetail({ ticket, partyId }) {
               </Button>
             )}
           >
-            {status === TICKET_STATUS.G2D_NOT_POSSIBLE && <NotPossibleNotice info={ticket.not_possible} canResubmit={false} />}
+            {isSentBack(status) && <NotPossibleNotice info={sentBackInfo(ticket)} canResubmit={false} />}
             <InfoGrid items={SPEC_LABELS.map(([key, label]) => [label, formatSpec(key, requested[key])])} />
             {designSpecRows(requested).length > 0 && <InfoGrid items={designSpecRows(requested)} />}
             {requested.requirement_notes && <TextBlock label="Requirement">{requested.requirement_notes}</TextBlock>}
@@ -1071,6 +1168,14 @@ export default function TicketDetail({ ticket, partyId }) {
             )}
             {(ticket.pos_order?.document_no || ticket.final_details?.manufacturing_order_number) && (
               <TicketWorkflowStatus workflow={ticket.workflow_order} />
+            )}
+            {(FINDINGS_STATUSES.includes(status) || storeFindings(ticket).length > 0 || workflowFinding(ticket)) && (
+              <FindingsPanel
+                unit={ticket}
+                canAdd={FINDINGS_STATUSES.includes(status)}
+                isPending={action.isPending}
+                onSave={(text, done) => run({ action: 'add_findings', text }, 'Findings saved and shared with the CAD team.', done)}
+              />
             )}
             {ticket.final_details ? (
               <FinalDetails details={ticket.final_details} />

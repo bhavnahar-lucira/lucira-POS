@@ -3,6 +3,7 @@
 // weight / pieces / colour / clarity).
 // One diamond or gemstone row can be ticked "Make Center Stone" (is_centre_stone: true). All optional. Saved in the product's specs next to category, karat, metal… so the workflow
 // panel receives them with the request.
+import { ticketCategoryName } from './categoryName';
 
 export const GENDER_OPTIONS = ['Women', 'Men', 'Unisex', 'Kids'];
 
@@ -58,7 +59,9 @@ export function withoutNA(key, value) {
 
 /** The request fields an edit changes, as { key: { from, to } }; "NA" and empty count as the same. */
 export function specChanges(requested, specs) {
-  const same = (key, a, b) => JSON.stringify(withoutNA(key, a ?? null) ?? null) === JSON.stringify(withoutNA(key, b ?? null) ?? null);
+  // A category saved under its old OrnaVerse spelling ("Men's Earrings") is the same category as its POS label.
+  const comparable = (key, v) => withoutNA(key, key === 'category' ? ticketCategoryName(v ?? null) : v ?? null) ?? null;
+  const same = (key, a, b) => JSON.stringify(comparable(key, a)) === JSON.stringify(comparable(key, b));
   return Object.fromEntries(Object.entries(specs)
     .filter(([key, value]) => !same(key, requested[key], value))
     .map(([key, value]) => [key, { from: requested[key] ?? null, to: value }]));

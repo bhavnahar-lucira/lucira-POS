@@ -40,6 +40,8 @@ function addStoreNotices(result, tickets) {
       const entry = summary(t, item);
       if (status === TICKET_STATUS.G2D_SHARED) result.g2dShared.push(entry);
       if (status === TICKET_STATUS.G2D_NOT_POSSIBLE) result.g2dNotPossible.push(entry);
+      // Returned to correct (e.g. SKU not given) is the same "store to revise & resubmit" notice, with its own reason.
+      if (status === TICKET_STATUS.G2D_RETURNED) result.g2dNotPossible.push({ ...entry, not_possible: (item ?? t).returned ?? { kind: 'returned' } });
       if (status === TICKET_STATUS.AWAITING_CUSTOMER_FEEDBACK) result.designReady.push(entry);
       if ([TICKET_STATUS.AWAITING_G2D, TICKET_STATUS.AWAITING_CAD].includes(status) && overdue(entry)) {
         result.cadOverdue.push({ ...entry, days_waiting: Math.floor((Date.now() - new Date(entry.awaiting_cad_since).getTime()) / DAY_MS) });

@@ -1,8 +1,8 @@
 // SERVER-ONLY. Actions on a multi-product ticket (format 2). Product fields live in items[] under the same
 // names a single-product ticket uses at the top level, so the workflow panel writes the same fields per product.
-import { TICKET_STATUS, PANEL_STATE, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS, itemNumber, minAdvance, coversMinAdvance } from './constants';
+import { TICKET_STATUS, PANEL_STATE, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS, itemNumber, isSentBack, FINDINGS_STATUSES } from './constants';
 import { ticketDesigns, g2dEstimates, itemView, itemStatus, requestedSpecs, canConfirmOrder, multiTicketStatus } from './normalize';
-import { claimFiles, historyEntry, getTodayGoldRate, commentEntry, resubmitFields } from './server';
+import { claimFiles, historyEntry, getTodayGoldRate, commentEntry, resubmitFields, findingsFields } from './server';
 import { postUpstream } from '@/lib/reports/serverAccess';
 import { specChanges as changedSpecs } from './designSpecs';
 import { verifyAdvanceCredit } from './advanceCredit';
@@ -95,17 +95,6 @@ export async function buildMultiAction({ input, ticket, session, store, request,
       if (!latest || latest.round !== sent.get(item.item_id).round) {
         return fail('The products on this ticket have changed. Refresh and try again.');
       }
-    }
-
-    // No order goes through without an advance: everything received on the ticket must cover 10% of every confirmed
-    // product's order amount, these included.
-    const confirmedAmount = active.filter((i) => i.order_details && !sent.has(i.item_id))
-      .reduce((t, i) => t + (Number(i.order_details.order_amount) || 0), 0)
-      + input.order.items.reduce((t, i) => t + i.order_amount, 0);
-    const advanceSoFar = (ticket.advances ?? []).reduce((t, a) => t + (Number(a.amount) || 0), 0);
-    if (!coversMinAdvance(advanceSoFar + (input.order.amount_received || 0), confirmedAmount)) {
-      const short = minAdvance(confirmedAmount) - advanceSoFar;
-      return fail(`Collect an advance of at least ₹${Math.max(short, 0)} — the ticket needs 10% of the order amount as advance.`);
     }
 
     // Rates are always today's from OrnaVerse for each product's karat, never the client's figure.
@@ -303,6 +292,26 @@ export async function buildMultiAction({ input, ticket, session, store, request,
   const itemFilter = (extra = {}) => ({ ...filter, items: { $elemMatch: { item_id: item.item_id, status: item.status, ...extra } } });
   const arrayFilters = [{ 'it.item_id': item.item_id }];
 
+  if (input.action === 'add_findings') {
+    // The JC's findings at the final stage, kept as a remark on the product and logged for the CAD team.
+    if (!FINDINGS_STATUSES.includes(status)) {
+      return fail('Findings can be added once the design is approved, until the order is placed.');
+    }
+    const built = findingsFields({ session, store, text: input.text, now });
+    return {
+      filter: itemFilter(),
+      update: {
+        $set: { [P('updated_at')]: now, updated_at: now },
+        $push: {
+          [P('store_findings')]: built.entry,
+          [P('history')]: { ...built.history, item_id: item.item_id },
+          [P('timeline')]: built.timeline,
+        },
+      },
+      arrayFilters,
+    };
+  }
+
   if (input.action === 'update_request') {
     if (status !== TICKET_STATUS.AWAITING_G2D) {
       return fail('The request can only be updated while waiting for the estimate.');
@@ -334,9 +343,10 @@ export async function buildMultiAction({ input, ticket, session, store, request,
   }
 
   if (input.action === 'resubmit_g2d') {
-    // The CAD team marked this product "Not possible": the store revises it and sends it back for an estimate.
-    if (status !== TICKET_STATUS.G2D_NOT_POSSIBLE) {
-      return fail('Only a product the CAD team marked "Not possible" can be resubmitted.');
+    // The CAD team marked this product "Not possible" or returned it to correct: the store revises it and sends it
+    // back for an estimate.
+    if (!isSentBack(status)) {
+      return fail('Only a product the CAD team marked "Not possible" or returned to the store can be resubmitted.');
     }
     if ((item.reference_images?.length ?? 0) + input.file_ids.length > TICKET_ITEM_MAX_FILES) {
       return fail(`A product can have up to ${TICKET_ITEM_MAX_FILES} reference images.`, 400);

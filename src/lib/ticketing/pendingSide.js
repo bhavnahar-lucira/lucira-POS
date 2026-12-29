@@ -23,7 +23,7 @@ const WITH_CAD = new Set([TICKET_STATUS.AWAITING_G2D, TICKET_STATUS.AWAITING_CAD
 // is only the store's move when the ticket itself is ready (ready_to_confirm / final_received). These are the
 // product steps the store can act on by themselves.
 const PRODUCT_WITH_STORE = new Set([
-  TICKET_STATUS.G2D_NOT_POSSIBLE, TICKET_STATUS.G2D_SHARED, TICKET_STATUS.AWAITING_CUSTOMER_FEEDBACK,
+  TICKET_STATUS.G2D_NOT_POSSIBLE, TICKET_STATUS.G2D_RETURNED, TICKET_STATUS.G2D_SHARED, TICKET_STATUS.AWAITING_CUSTOMER_FEEDBACK,
 ]);
 
 /** 'store' | 'cad' | 'order_placed' | 'cancelled' for a public ticket (as the ticket list receives it). */

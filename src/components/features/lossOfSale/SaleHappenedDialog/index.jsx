@@ -6,7 +6,7 @@
 // warned once and can still keep their answer — the admin records it either way.
 
 import { useState } from 'react';
-import { ArrowLeft, CircleCheckBig, CircleX, ExternalLink, HandCoins, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, CircleCheckBig, CircleX, HandCoins, TriangleAlert } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -98,7 +98,7 @@ export default function SaleHappenedDialog({ open, customerName, storeId, purcha
 
             <div className="flex gap-3">
               <Choice tone="yes" icon={CircleCheckBig} title="Yes" hint="Take Voice of Lucira feedback" onClick={() => choose(true)} disabled={busy} />
-              <Choice tone="no" icon={CircleX} title="No" hint="Record the loss of sale" onClick={() => choose(false)} disabled={busy} />
+              <Choice tone="no" icon={CircleX} title="No" hint="Fill in the loss of sale form" onClick={() => choose(false)} disabled={busy} />
             </div>
           </>
         ) : (
@@ -136,30 +136,6 @@ export default function SaleHappenedDialog({ open, customerName, storeId, purcha
             </DialogFooter>
           </>
         )}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** Shown only when the browser blocked the new tab: a plain link to the store's form, then end the visit. */
-export function OpenFormDialog({ open, formUrl, onDone }) {
-  return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) onDone(); }}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader className="items-center gap-3 text-center">
-          <span className="flex size-12 items-center justify-center rounded-full bg-status-error/10 text-status-error">
-            <ExternalLink size={24} aria-hidden="true" />
-          </span>
-          <DialogTitle>Open the loss of sale form</DialogTitle>
-          <DialogDescription>The browser did not open the form by itself. Open it here and fill it in.</DialogDescription>
-        </DialogHeader>
-        <DialogFooter className="gap-2 sm:flex-col">
-          <Button asChild className="h-11 w-full">
-            <a href={formUrl} target="_blank" rel="noopener noreferrer" onClick={() => setTimeout(onDone, 0)}>
-              <ExternalLink aria-hidden="true" /> Open the form
-            </a>
-          </Button>
-        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

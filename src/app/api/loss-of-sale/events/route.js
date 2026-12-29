@@ -6,7 +6,7 @@ import { lossOfSaleEventSchema } from '@/validators/lossOfSaleSchema';
 
 // Records one "Did the sale happen?" answer. Store, env and login come from the session; whether OrnaVerse has a
 // posted bill or order for this customer here today is looked up again HERE, so the admin's "answer differs from
-// OrnaVerse" check never trusts the till.
+// OrnaVerse" check never trusts the till. Returns the answer's id, which a "No" passes on to the loss of sale form.
 export async function POST(request) {
   const session = await getSessionFromRequest(request);
   if (!session) return Response.json({ error: 'Not authenticated' }, { status: 401 });
@@ -28,14 +28,14 @@ export async function POST(request) {
       console.error('[api/loss-of-sale/events] purchase lookup', parsed.data.customer.party_id, err?.message);
       return null;
     });
-    const { mismatch } = await recordLossOfSaleEvent({
+    const { id, mismatch } = await recordLossOfSaleEvent({
       env: session.env,
       store: { id: store.company_id, name: store.mailing_name ?? null, code: store.company_code ?? null },
       ...parsed.data,
       posCheck,
       user: session.username,
     });
-    return Response.json({ ok: true, posCheck, mismatch }, { status: 201 });
+    return Response.json({ ok: true, id, posCheck, mismatch }, { status: 201 });
   } catch (err) {
     console.error('[api/loss-of-sale/events] POST', err);
     return Response.json({ error: 'Failed to record the answer' }, { status: 500 });
