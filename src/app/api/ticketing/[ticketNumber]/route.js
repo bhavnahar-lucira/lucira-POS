@@ -11,6 +11,7 @@ import { ticketDesigns, g2dEstimates, effectiveStatus, requestedSpecs, isMultiTi
 import { buildMultiAction } from '@/lib/ticketing/multiActions';
 import { buildHoldAction, responseFollowUp } from '@/lib/ticketing/responseActions';
 import { postUpstream } from '@/lib/reports/serverAccess';
+import { specChanges as changedSpecs } from '@/lib/ticketing/designSpecs';
 import { verifyAdvanceCredit } from '@/lib/ticketing/advanceCredit';
 import { getWorkflowStatusForTicket } from '@/lib/workflow/workflowOrdersClient';
 
@@ -97,9 +98,7 @@ export async function POST(request, { params }) {
         return Response.json({ error: 'The request can only be updated while waiting for the estimate.' }, { status: 409 });
       }
       const requested = requestedSpecs(ticket);
-      const specChanges = Object.fromEntries(Object.entries(input.specs)
-        .filter(([key, value]) => JSON.stringify(requested[key] ?? null) !== JSON.stringify(value))
-        .map(([key, value]) => [key, { from: requested[key] ?? null, to: value }]));
+      const specChanges = changedSpecs(requested, input.specs);
       if (!Object.keys(specChanges).length && !input.file_ids.length) {
         return Response.json({ error: 'Nothing was changed.' }, { status: 400 });
       }
@@ -125,9 +124,7 @@ export async function POST(request, { params }) {
         return Response.json({ error: 'Only a request the CAD team marked "Not possible" can be resubmitted.' }, { status: 409 });
       }
       const requested = requestedSpecs(ticket);
-      const specChanges = Object.fromEntries(Object.entries(input.specs)
-        .filter(([key, value]) => JSON.stringify(requested[key] ?? null) !== JSON.stringify(value))
-        .map(([key, value]) => [key, { from: requested[key] ?? null, to: value }]));
+      const specChanges = changedSpecs(requested, input.specs);
       const newImages = await claimFiles(request, input.file_ids, ticket.ticket_number);
       if (!newImages) return Response.json({ error: 'One or more uploaded files are invalid. Please re-upload.' }, { status: 400 });
       const built = resubmitFields({ session, store, source: ticket, specChanges, remarks: input.remarks, newImages, now });

@@ -72,3 +72,14 @@ export const TICKET_ITEM_MAX_FILES = 5;
 export const MULTI_PRODUCT_TICKETS_ENABLED = process.env.NEXT_PUBLIC_TICKETING_MULTI_PRODUCT === 'true';
 
 export const itemNumber = (ticketNumber, seq) => `${ticketNumber}-${seq}`;
+
+/** A custom order is confirmed only with an advance of at least this share of its order amount (10%). */
+export const TICKET_MIN_ADVANCE_RATE = 0.1;
+/** The least advance for an order amount, rounded up to the rupee; 0 when there is no amount yet. */
+export const minAdvance = (orderAmount) => {
+  const amount = Number(orderAmount);
+  return Number.isFinite(amount) && amount > 0 ? Math.ceil(amount * TICKET_MIN_ADVANCE_RATE) : 0;
+};
+/** Whether an advance covers the minimum for an order amount (a paisa of slack for rounding). */
+export const coversMinAdvance = (advance, orderAmount) =>
+  (Number(advance) || 0) + 0.01 >= (Number(orderAmount) || 0) * TICKET_MIN_ADVANCE_RATE;

@@ -12,6 +12,7 @@ import { useMetalRates } from '@/hooks/settings/useMetalRates';
 import { goldKarat } from '@/lib/ticketing/constants';
 import { buildQuoteHtml, computeQuote } from '@/lib/ticketing/quoteDocument';
 import { formatAmountOrDash } from '@/lib/priceUtils';
+import { SHAPES, initialQuote } from '@/lib/ticketing/quotePrefill';
 
 // "Download quote" for a ticket product once the CAD team has shared an estimate: prefilled from the latest
 // estimate round (weights, pieces, colour/clarity), today's OrnaVerse metal rate and the offer written in the
@@ -19,10 +20,6 @@ import { formatAmountOrDash } from '@/lib/priceUtils';
 // (Print → Save as PDF) in Lucira's quote-sheet layout.
 
 const RATES_KEY = 'pos.quoteRates';
-const SHAPES = [
-  'Round', 'Princess', 'Oval', 'Cushion', 'Pear', 'Emerald', 'Marquise', 'Heart', 'Radiant', 'Asscher', 'Baguette',
-  'Portuguese', 'Rose cut', 'Old mine', 'Old European', 'Trillion', 'Kite', 'Hexagon', 'Octagon', 'Briolette', 'Taper',
-];
 
 function readRates() {
   try {
@@ -35,69 +32,6 @@ function writeRates(rates) {
   try {
     localStorage.setItem(RATES_KEY, JSON.stringify(rates));
   } catch {}
-}
-
-const numText = (v) => {
-  const m = String(v ?? '').match(/\d+(\.\d+)?/);
-  return m ? m[0] : '';
-};
-const karatLabel = (k) => (numText(k) ? `${numText(k)}K` : '');
-const estimateValue = (estimate, field) => estimate?.changes?.find((c) => c.field === field)?.to ?? null;
-
-// The CAD team types estimate figures as free text, e.g. "14kt-4.00gm", "18KT-0.750gm", "0.399cts& Evil Eye -0.69cts",
-// "46 Diamond & Evil Eye 1 pc". Taking the first number read the karat (14, 18) as the weight and dropped extra stones.
-
-/** Grams from a weight text: the number marked g/gm/gram; else the first number that is not a karat ("14kt"). */
-function gramsFrom(v) {
-  const s = String(v ?? '');
-  const g = s.match(/(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b/i);
-  if (g) return g[1];
-  return numText(s.replace(/\d+(?:\.\d+)?\s*(?:k|kt|karat)\b/gi, ' '));
-}
-
-/** "0.399cts& Evil Eye -0.69cts" → ["0.399cts", "Evil Eye -0.69cts"]: one part per stone, in the order CAD wrote them. */
-const stoneParts = (v) => String(v ?? '').split(/\s*(?:&|\+|,|\band\b)\s*/i).map((p) => p.trim()).filter(Boolean);
-/** The stone's name in a part ("Evil Eye"), without numbers and units. */
-const stoneLabel = (p) => String(p ?? '')
-  .replace(/\d+(?:\.\d+)?/g, ' ')
-  .replace(/\b(?:cts?|carats?|pcs?|pieces?|nos?)\b\.?/gi, ' ')
-  .replace(/[^a-z ]/gi, ' ')
-  .replace(/\s+/g, ' ')
-  .trim();
-const isDiamondLabel = (label) => !label || /diamond|lgd|solitaire/i.test(label);
-
-/**
- * Stones of an estimate: carat and pieces texts are paired part by part. Diamond parts (or unnamed ones) are diamond
- * rows; other named stones (evil eye, ruby…) are gemstone rows, with their pieces and carat in the name.
- */
-function stonesFrom(caratText, piecesText) {
-  const carats = stoneParts(caratText);
-  const pieces = stoneParts(piecesText);
-  const diamonds = [];
-  const gemstones = [];
-  for (let i = 0; i < Math.max(carats.length, pieces.length); i++) {
-    const label = stoneLabel(carats[i]) || stoneLabel(pieces[i]);
-    const carat = numText(carats[i]);
-    const count = numText(pieces[i]);
-    if (!carat && !count) continue;
-    if (isDiamondLabel(label) || /diamond/i.test(label)) diamonds.push({ carat, pieces: count });
-    else gemstones.push({ shape: [label, count && `${count} pc`, carat && `${carat} ct`].filter(Boolean).join(' · '), weight: carat, color: '', rate: '' });
-  }
-  return { diamonds, gemstones };
-}
-
-/**
- * Offer % written in the ticket description, either way round and one line at a time:
- * "25% discount on diamond, upto 50% on making" or "DIAMOND VALUE 25% OFF \n MAKING 50% OFF".
- */
-function offerFrom(text, word) {
-  for (const line of String(text ?? '').split(/[\n;]+/)) {
-    const after = line.match(new RegExp(`(\\d+(?:\\.\\d+)?)\\s*%[^,.]*?${word}`, 'i'));
-    if (after) return after[1];
-    const before = line.match(new RegExp(`${word}[^%\\d,]*?(\\d+(?:\\.\\d+)?)\\s*%`, 'i'));
-    if (before) return before[1];
-  }
-  return '';
 }
 
 function absoluteUrl(file) {
@@ -127,13 +61,6 @@ function imageChoices(product) {
   });
 }
 
-const offersFrom = (description) => ({
-  diamond: offerFrom(description, 'diamond'),
-  metal: offerFrom(description, '(?:gold|metal)'),
-  gemstone: offerFrom(description, '(?:gem|stone)'),
-  making: offerFrom(description, '(?:making|labou?r)'),
-});
-
 /**
  * The product's size for the quote (rings, bangles, bracelets…): the workflow team's Item Size from its final
  * details first, then the size agreed on the order, then the size the store asked for. "-" means no size.
@@ -150,68 +77,18 @@ function sizeFrom(product) {
   return size ?? '';
 }
 
-const isDiamond = (stone) => /diamond|lgd|solitaire/i.test(`${stone.group ?? ''} ${stone.type ?? ''}`) || stone.groupId === 112;
-const stoneQuality = (stone) => [stone.color, stone.quality].filter(Boolean).join('-');
-
-/**
- * Figures in order of authority:
- *  1. the workflow team's final details (its own weights, rates, stones and labour — exactly what it quoted);
- *  2. otherwise the latest estimate round's weights, with the gold rate locked when the order was confirmed;
- *  3. otherwise today's OrnaVerse metal rate (filled in by the dialog).
- */
-function initialQuote(product, ticket) {
-  const est = product.g2d_estimates?.[0];
-  const specs = { ...(product.requested_specs ?? {}), ...(product.specs ?? {}) };
-  const description = specs.description ?? product.order_details?.description ?? '';
-  const saved = readRates();
-  const final = product.final_details;
-
-  if (final?.metal || final?.stones?.length) {
-    const metal = final.metal ?? {};
-    const stones = final.stones ?? [];
-    const labour = final.labour ?? {};
-    const metalWeight = metal.weight ?? final.lineItem?.weight ?? '';
-    const labourRate = labour.ratePerGram ?? labour.rate ?? '';
-    const labourWeight = labour.applied === false ? ''
-      : (labour.type === 'per_gram' || !labour.amount ? metalWeight : (Number(labourRate) ? Number(labour.amount) / Number(labourRate) : metalWeight));
-    return {
-      source: 'final',
-      diamonds: stones.filter(isDiamond).map((st) => ({
-        shape: st.shape ?? '', quality: stoneQuality(st), carat: String(st.weight ?? st.weight_ct ?? ''),
-        pieces: String(st.pieces ?? ''), rate: String(st.rate ?? ''),
-      })),
-      gemstones: stones.filter((st) => !isDiamond(st)).map((st) => ({
-        shape: [st.shape, st.type ?? st.group].filter(Boolean).join(', '), weight: String(st.weight ?? st.weight_ct ?? ''),
-        color: stoneQuality(st), rate: String(st.rate ?? ''),
-      })),
-      metal: {
-        karat: karatLabel(metal.karat ?? specs.karat), weight: String(metalWeight),
-        color: metal.color ?? specs.metal ?? '', rate: String(metal.rate ?? ''),
-      },
-      making: { weight: labourWeight === '' ? '' : String(+Number(labourWeight).toFixed(3)), rate: String(labourRate) },
-      discounts: offersFrom(description),
-    };
-  }
-
-  const text = [specs.requirement_notes, specs.description].filter(Boolean).join(' ');
-  const shape = SHAPES.find((sh) => new RegExp(`\\b${sh}\\b`, 'i').test(text)) ?? '';
-  const stones = stonesFrom(
-    estimateValue(est, 'Diamond weight (ct)') ?? specs.diamond_weight,
-    estimateValue(est, 'Diamond pieces') ?? specs.diamond_pieces,
-  );
-  const weight = gramsFrom(estimateValue(est, 'Gold weight (g)') ?? specs.gold_weight);
-  const lockedRate = product.order_details?.gold_rate ?? ticket?.order_details?.gold_rate ?? null;
-  const quality = estimateValue(est, 'Colour / clarity') ?? specs.color_clarity ?? '';
-  return {
-    source: lockedRate ? 'confirmed' : 'estimate',
-    // The customer sent the latest estimate back: its figures may change in the next round.
-    rejectedRound: est?.customer_decision === 'rejected' ? est.round ?? null : null,
-    diamonds: stones.diamonds.map((d, i) => ({ shape: i === 0 ? shape : '', quality: i === 0 ? quality : '', carat: d.carat, pieces: d.pieces, rate: saved.diamond ?? '' })),
-    metal: { karat: karatLabel(specs.karat), weight, color: specs.metal ?? '', rate: lockedRate ? String(lockedRate) : '' },
-    gemstones: stones.gemstones,
-    making: { weight, rate: saved.making ?? '' },
-    discounts: offersFrom(description),
-  };
+/** What the estimate-based quote is prefilled from, and which rates the store still has to enter. */
+function estimateNote(q) {
+  const gold = q.source === 'confirmed' ? 'gold rate as locked when the order was confirmed'
+    : q.cad?.metal ? 'gold rate worked out from the CAD estimate’s gold price' : 'today’s gold rate';
+  const fromCad = [q.cad?.diamond && 'diamond', q.cad?.gemstone && q.gemstones.some((g) => g.rate) && 'gemstone', q.cad?.making && 'making'].filter(Boolean);
+  const missing = [!q.cad?.diamond && q.diamonds.length > 0 && 'diamond', q.gemstones.some((g) => !g.rate) && 'gemstone', !q.cad?.making && 'making'].filter(Boolean);
+  return [
+    `Weights from the latest CAD estimate; ${gold}.`,
+    q.cad?.gemstone === 'diamond-fields' ? 'The CAD estimate’s diamond figures are for the gemstone named in the request, so they are shown under Gemstone.' : '',
+    fromCad.length ? `${fromCad.join(' and ').replace(/^\w/, (c) => c.toUpperCase())} rate${fromCad.length > 1 ? 's' : ''} worked out from the CAD estimate’s prices.` : '',
+    missing.length ? `The CAD team hasn’t priced the ${missing.join(' or ')} — enter the agreed rate${missing.length > 1 ? 's' : ''}.` : '',
+  ].filter(Boolean).join(' ');
 }
 
 function Field({ label, children, className = '' }) {
@@ -244,7 +121,7 @@ function Section({ title, discount, onDiscount, children, action }) {
 }
 
 function QuoteDialog({ product, ticket, productId, isOpen, onOpenChange }) {
-  const [q, setQ] = useState(() => initialQuote(product, ticket));
+  const [q, setQ] = useState(() => initialQuote(product, ticket, readRates()));
   const [size, setSize] = useState(() => sizeFrom(product));
   const images = useMemo(() => imageChoices(product), [product]);
   const [imageKey, setImageKey] = useState(() => images[0]?.id ?? images[0]?.url ?? null);
@@ -266,7 +143,12 @@ function QuoteDialog({ product, ticket, productId, isOpen, onOpenChange }) {
       toast.error('Enter the metal weight and rate before downloading the quote.');
       return;
     }
-    writeRates({ diamond: quote.diamonds[0]?.rate || readRates().diamond, making: quote.making.rate || readRates().making });
+    // Remember the rates typed in for the next quote — not ones worked out from this product's CAD estimate.
+    const typed = (rate, cadRate) => (rate && rate !== cadRate ? rate : null);
+    writeRates({
+      diamond: typed(quote.diamonds[0]?.rate, q.cad?.diamond) || readRates().diamond,
+      making: typed(quote.making.rate, q.cad?.making) || readRates().making,
+    });
     const image = images.find((f) => (f.id ?? f.url) === imageKey);
     const html = buildQuoteHtml({
       q: quote,
@@ -309,9 +191,7 @@ function QuoteDialog({ product, ticket, productId, isOpen, onOpenChange }) {
         <p className={`rounded-lg p-2.5 text-xs ${q.source === 'final' ? 'bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200' : 'bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200'}`}>
           {q.source === 'final'
             ? 'Figures are the workflow team’s final details for this product — weights, rates, stones and making as they quoted.'
-            : q.source === 'confirmed'
-              ? 'Weights from the latest CAD estimate; gold rate as locked when the order was confirmed. Diamond and making rates are not set by the CAD team yet — enter the agreed rates.'
-              : 'Weights from the latest CAD estimate and today’s gold rate. Diamond and making rates are not set by the CAD team yet — enter the agreed rates.'}
+            : estimateNote(q)}
         </p>
         {q.rejectedRound != null && (
           <p className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs font-medium text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200">

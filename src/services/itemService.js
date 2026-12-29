@@ -17,6 +17,10 @@ export const getItemDetail = (entityId) =>
  * (e.g. purity, stone type, finish).
  * @param {number} attributeTypeId
  */
+/** Every raw stone item (diamonds, colour stones, CZ) with its group, shape, quality, colour and gemstone name. */
+export const getStoneItems = (baseItemId) =>
+  axiosInstance.post(API.ITEMS.URD_LIST, { Take: 0, base_item_id: baseItemId });
+
 export const getItemAttributes = (attributeTypeId) =>
   axiosInstance.post(API.ITEMS.ATTRIBUTES, {
     Take: 0,

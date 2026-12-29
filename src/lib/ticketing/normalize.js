@@ -2,6 +2,7 @@
 // onto the same ticket documents; this maps them to the POS view of a ticket.
 import { TICKET_STATUS, TICKET_FORMAT_MULTI } from './constants';
 import { responseSteps, delayHistory } from './responseTimer';
+import { ticketCategoryName } from './categoryName';
 
 const CAD_BASE_URL = 'https://lucirajewelry.cloud';
 
@@ -193,6 +194,25 @@ export function itemStatus(ticket, item) {
 
 export const isActiveItem = (ticket, item) => itemStatus(ticket, item) !== TICKET_STATUS.CANCELLED;
 
+const noteKey = (value) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().toLowerCase() : '');
+
+/**
+ * The CAD team's latest remark on a product: the workflow panel saves it as `specs.remarks`
+ * with a copy in `notes`. The store's request form never writes either field, but on older single-product
+ * tickets the panel copied the store's requirement or order remarks into it, and it often repeats the CAD remark
+ * already shown on an estimate round, so text the ticket already shows is left out rather than repeated.
+ */
+export function latestCadRemark(source, ticket = source, alsoShown = []) {
+  const text = [source?.specs?.remarks, source?.notes].find((v) => typeof v === 'string' && v.trim())?.trim();
+  if (!text) return null;
+  const requested = requestedSpecs(source);
+  const shown = [
+    requested.requirement_notes, requested.description, source.order_details?.remarks, source.order_details?.description,
+    ticket.order_details?.remarks, ticket.estimation?.orderNotes, ticket.general_notes, ...alsoShown,
+  ].map(noteKey);
+  return shown.includes(noteKey(text)) ? null : text;
+}
+
 function toPublicItem(ticket, item) {
   const view = itemView(ticket, item);
   const designs = ticketDesigns(view);
@@ -211,6 +231,7 @@ function toPublicItem(ticket, item) {
     g2d_estimates: g2d,
     latest_design_label: designs[0]?.label ?? null,
     cad_remarks: item.cadRemarks ?? null,
+    latest_cad_remark: latestCadRemark(item, ticket, g2d.map((e) => e.note)),
     final_details: finalDetails(item),
     final_revisions: item.final_revisions ?? [],
     order_details: item.order_details ?? null,
@@ -291,9 +312,28 @@ function withResponseTimers(ticket) {
   };
 }
 
+const withCategoryLabel = (specs) => (specs?.category ? { ...specs, category: ticketCategoryName(specs.category) } : specs);
+
+/** Tickets saved before a category was relabelled (e.g. "Men's Earrings") go out with the POS label. Stored data is untouched. */
+function withTicketCategoryLabels(ticket) {
+  return {
+    ...ticket,
+    ...(ticket.specs && { specs: withCategoryLabel(ticket.specs) }),
+    ...(ticket.requested_specs && { requested_specs: withCategoryLabel(ticket.requested_specs) }),
+    ...(Array.isArray(ticket.items) && {
+      items: ticket.items.map((item) => ({
+        ...item,
+        ...(item.specs && { specs: withCategoryLabel(item.specs) }),
+        ...(item.requested_specs && { requested_specs: withCategoryLabel(item.requested_specs) }),
+      })),
+    }),
+  };
+}
+
 export function toPublicTicket(ticket) {
   if (!ticket) return null;
-  return withResponseTimers(isMultiTicket(ticket) ? toPublicMultiTicket(ticket) : toPublicSingleTicket(ticket));
+  const labelled = withTicketCategoryLabels(ticket);
+  return withResponseTimers(isMultiTicket(labelled) ? toPublicMultiTicket(labelled) : toPublicSingleTicket(labelled));
 }
 
 function toPublicSingleTicket(ticket) {
@@ -311,6 +351,7 @@ function toPublicSingleTicket(ticket) {
     designs,
     latest_design_label: designs[0]?.label ?? null,
     cad_remarks: ticket.cadRemarks ?? null,
+    latest_cad_remark: latestCadRemark(ticket, ticket, g2d.map((e) => e.note)),
     requested_specs: requestedSpecs(ticket),
     final_details: finalDetails(ticket),
     g2d_estimates: g2d,

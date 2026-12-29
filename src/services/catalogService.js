@@ -674,8 +674,19 @@ export async function searchBySku({ query, storeId, signal }) {
     item_search: query,
     Take: 50,
   }, { signal });
-  const candidates = searchResponse.data?.Entities ?? [];
-  if (!candidates.length) return [];
+  return toStoreCatalogRows(searchResponse.data?.Entities ?? [], storeId, signal);
+}
+
+/**
+ * Items/List rows → ProductCatalogRow-shaped cards for `storeId`: this store's pieces and weights from the
+ * cross-store stock call, price left null so the live pricing tier prices them (same as the main catalog).
+ * @param {object[]} candidates — Items/List rows
+ * @param {number} storeId
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<object[]>}
+ */
+export async function toStoreCatalogRows(candidates, storeId, signal) {
+  if (!candidates?.length) return [];
 
   const itemIds = candidates.map((c) => c.item_id);
   const stockData = await getStockByStoresBatch(itemIds, signal);

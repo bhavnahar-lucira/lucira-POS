@@ -32,6 +32,7 @@ import ProductReviewsList    from '@/components/features/products/ProductReviews
 import ProductReviewSummaryLink from '@/components/features/products/ProductReviewSummaryLink';
 import RecentlyViewedCarousel from '@/components/features/products/RecentlyViewedCarousel';
 import SimilarProductsCarousel from '@/components/features/products/SimilarProductsCarousel';
+import CompleteTheLookCarousel from '@/components/features/products/CompleteTheLookCarousel';
 import WishlistButton         from '@/components/features/products/WishlistButton';
 import ReservedForNote        from '@/components/features/reserves/ReservedForNote';
 import { useRecordProductView } from '@/hooks/products/useRecentlyViewed';
@@ -507,6 +508,8 @@ function ProductDetailScreen() {
             <TodaysRateStrip />
             
             {numericUnitPrice != null && <PriceBreakdown priced={livePricing} showComponents />}
+
+            <CompleteTheLookCarousel compact product={product} itemCode={activeItem?.item_code ?? product.item_code} activeStoreId={activeStoreId} />
 
           </div>
         </div>

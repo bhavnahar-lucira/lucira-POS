@@ -96,7 +96,7 @@ function StockBadge({ inStock, storeCodes, otherStoreCodes }) {
  *   storeCode?: string,
  *   realStock?: { hasStock: boolean, storeCodes: string[] } | null,
  *   showSimilarIcon?: boolean,
- *   similarProductsSurface?: 'sheet' | 'pdp_carousel' | null,
+ *   similarProductsSurface?: 'sheet' | 'pdp_carousel' | 'pdp_complete_the_look' | null,
  *   priorityImage?: boolean,
  * }} props
  */

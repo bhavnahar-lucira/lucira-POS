@@ -10,6 +10,7 @@ import {
 import { formatAmountOrDash } from '@/lib/priceUtils';
 import { formatMinutes } from '@/lib/ticketing/responseTimer';
 import { absoluteCadUrl } from '@/lib/ticketing/normalize';
+import { DESIGN_SPEC_KEYS, DESIGN_SPEC_LABELS, designSpecText } from '@/lib/ticketing/designSpecs';
 import TicketFileThumb from '@/components/features/ticketing/TicketFileThumb';
 
 // One readable timeline for a ticket's history, shared by single- and multi-product tickets.
@@ -29,7 +30,12 @@ const FIELD_LABELS = {
   gold_weight: 'Metal weight (g)', requirement_notes: 'Requirement', description: 'Description / discount & offer',
   customer_name: 'Customer name', sales_person_name: 'Jewelry Consultant',
   reference_images_added: 'Reference images added',
+  ...Object.fromEntries(DESIGN_SPEC_LABELS),
 };
+
+/** A changed field's value as text: design details (diamond rows…) are formatted, the rest as is. */
+const changeText = (key, value) => (isBlank(value) ? null
+  : DESIGN_SPEC_KEYS.includes(key) ? designSpecText(key, value) : String(value));
 
 // Icon + colour per action; anything unknown falls back to the writer's team.
 const ACTION_STYLE = {
@@ -149,7 +155,7 @@ function changeRows(entry) {
       return Array.isArray(value) && value.length ? [{ field: FIELD_LABELS[key], from: null, to: value.join(', ') }] : [];
     }
     if (value && typeof value === 'object' && ('from' in value || 'to' in value)) {
-      return [{ field: FIELD_LABELS[key] ?? humanize(key), from: isBlank(value.from) ? null : String(value.from), to: isBlank(value.to) ? null : String(value.to) }];
+      return [{ field: FIELD_LABELS[key] ?? humanize(key), from: changeText(key, value.from), to: changeText(key, value.to) }];
     }
     return [];
   });
@@ -243,7 +249,7 @@ const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : null);
 function OrderSummary({ summary }) {
   const items = Array.isArray(summary.items) ? summary.items : [];
   const totals = [
-    ['Sub total', summary.sub_total], ['GST', summary.gst], ['Round off', summary.round_off],
+    ['Sub total (excl. GST)', summary.sub_total], ['GST', summary.gst], ['Round off', summary.round_off],
     ['Net total', summary.net_total], ['Advance received', summary.advance_received], ['Balance payable', summary.balance_payable],
   ].filter(([, v]) => num(v) != null);
   return (
@@ -303,7 +309,7 @@ function OrderSummary({ summary }) {
   );
 }
 
-const REQUEST_SPEC_KEYS = ['category', 'karat', 'metal', 'size', 'gold_weight', 'budget', 'requirement_notes', 'description'];
+const REQUEST_SPEC_KEYS = ['category', 'karat', 'metal', 'size', 'gold_weight', 'budget', 'requirement_notes', 'description', ...DESIGN_SPEC_KEYS];
 
 /**
  * The request as it was first raised: the current request with every later "Request updated" edit undone
@@ -334,6 +340,7 @@ function RequestSummary({ request, showItemId }) {
     ['Size', sp.size],
     ['Metal weight', isBlank(sp.gold_weight) ? null : `${sp.gold_weight} g`],
     ['Budget', isBlank(sp.budget) ? null : formatAmountOrDash(sp.budget)],
+    ...DESIGN_SPEC_LABELS.map(([key, label]) => [label, designSpecText(key, sp[key])?.replace(/\n/g, '; ')]),
   ].filter(([, v]) => !isBlank(v));
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border border-border bg-muted/30 p-2.5 text-xs">

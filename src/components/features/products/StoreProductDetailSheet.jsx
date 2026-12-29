@@ -14,6 +14,8 @@ import { priceStockPiecesForSale } from '@/services/pricingService';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 import APP_CONFIG from '@/constants/appConfig';
 import { formatPrice, formatAmountOrNull } from '@/lib/priceUtils';
+import { stockAgeDays, formatDays } from '@/lib/inventory/stockAge';
+import { AgeBadge } from '@/components/features/branch-transfer/stockRequestUi';
 
 // Every row deriveSpecFields can produce, in display order — the price
 // breakup fields are the extra ones (per physical piece, from its own
@@ -160,6 +162,11 @@ const COMPARE_ROWS = [
   { key: 'stoneAmt', label: 'Gemstone amount', value: (p) => (num(p.color_stone_amount) + num(p.stone_amount) > 0 ? formatAmountOrNull((num(p.color_stone_amount) ?? 0) + (num(p.stone_amount) ?? 0)) : null), diff: (p) => (num(p.color_stone_amount) ?? 0) + (num(p.stone_amount) ?? 0), unit: 'amount' },
   { key: 'making', label: 'Making charges', value: (p) => (num(p.item_labour) > 0 ? formatAmountOrNull(p.item_labour) : null), diff: (p) => num(p.item_labour), unit: 'amount' },
   { key: 'gst', label: 'GST', value: (p) => formatAmountOrNull(p.tax_amount), diff: (p) => num(p.tax_amount), unit: 'amount' },
+  {
+    key: 'age', label: 'In stock for', ownOnly: true,
+    value: (p) => (p.stock_age_days != null ? formatDays(p.stock_age_days) : null),
+    render: (p) => <AgeBadge days={p.stock_age_days} title="Days in this store's stock" />,
+  },
 ];
 
 function DiffTag({ delta, unit }) {
@@ -212,12 +219,14 @@ function CompareTable({ product, reference, referenceLabel, pieces, storeName })
                 const value = r.value(c.priced, c.spec);
                 const refValue = reference && r.diff ? r.diff(reference) : null;
                 const delta = !c.isRef && r.diff && refValue != null && r.diff(c.priced) != null ? r.diff(c.priced) - refValue : null;
-                const textDiffers = !c.isRef && reference && !r.diff && value !== r.value(reference, cols[0].spec);
+                const textDiffers = !c.isRef && reference && !r.diff && !r.ownOnly && value !== r.value(reference, cols[0].spec);
                 return (
                   <td key={c.id} className={`px-3 py-2 align-top ${c.isRef ? 'bg-accent/5' : ''}`}>
-                    <span className={`block ${r.strong ? 'text-base font-semibold' : ''} ${textDiffers ? 'font-medium text-amber-700 dark:text-amber-300' : 'text-foreground'}`}>
-                      {value ?? '—'}
-                    </span>
+                    {r.render && value != null ? r.render(c.priced) : (
+                      <span className={`block ${r.strong ? 'text-base font-semibold' : ''} ${textDiffers ? 'font-medium text-amber-700 dark:text-amber-300' : 'text-foreground'}`}>
+                        {value ?? '—'}
+                      </span>
+                    )}
                     {!c.isRef && reference && r.diff && value != null && <DiffTag delta={delta} unit={r.unit} />}
                     {textDiffers && <span className="text-[11px] text-amber-700 dark:text-amber-300">Different</span>}
                   </td>
@@ -258,7 +267,16 @@ export default function StoreProductDetailSheet({
       const response = await getStockPieces({ itemId, companyId, take: 50 });
       const rows = (response?.data?.Entities ?? []).filter((r) => !r.is_allocated);
       if (!rows.length) return [];
-      return priceStockPiecesForSale(rows, APP_CONFIG.DOCUMENT_TYPES.POS_INVOICE);
+      const priced = await priceStockPiecesForSale(rows, APP_CONFIG.DOCUMENT_TYPES.POS_INVOICE);
+      // Pricing hands back OrnaVerse's own rows, so each piece's days in stock is taken from the stock row and
+      // carried across (by stock journal id, then SKU, then position when the counts line up).
+      const byId = new Map(rows.map((r) => [r.stock_journal_id, stockAgeDays(r)]));
+      const bySku = new Map(rows.map((r) => [r.sku, stockAgeDays(r)]));
+      return (priced ?? []).map((p, i) => ({
+        ...p,
+        stock_age_days: byId.get(p.stock_journal_id) ?? bySku.get(p.sku)
+          ?? (priced.length === rows.length ? stockAgeDays(rows[i]) : null),
+      }));
     },
     enabled:   !!itemId && !!companyId,
     staleTime: APP_CONFIG.STALE_TIME.STOCK,

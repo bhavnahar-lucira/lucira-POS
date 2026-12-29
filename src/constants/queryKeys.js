@@ -50,6 +50,7 @@ export const QUERY_KEYS = {
     CUSTOM_ESTIMATE_LIST:  ()  => ['items', 'custom-estimate-list'],
     ATTRIBUTES:      (typeId)  => ['items', 'attributes', typeId],
     SIZES:           ()        => ['items', 'sizes'],
+    STONE_ITEMS:     (baseItemId) => ['items', 'stone-items', baseItemId],
     DESIGN_VARIANTS: (styleId) => ['items', 'design-variants', styleId],
     MASTER_SEARCH:   (query)   => ['items', 'master-search', query],
     URD_SEARCH:      (query, baseItemId) => ['items', 'urd-search', query, baseItemId],

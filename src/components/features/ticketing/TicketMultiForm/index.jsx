@@ -20,6 +20,7 @@ import {
   selectCartCustomerId, selectCartCustomerName, selectCartCustomerMobile, selectCartCustomerContactMobile,
 } from '@/store/slices/cartSlice';
 import { isMaskedValue } from '@/lib/normalizers/customer';
+import { DESIGN_SPEC_LABELS, designSpecText, hasValue } from '@/lib/ticketing/designSpecs';
 import { formatAmountOrDash } from '@/lib/priceUtils';
 import { TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS } from '@/lib/ticketing/constants';
 
@@ -44,9 +45,25 @@ export function productProblem(specs, files) {
   return null;
 }
 
-const isDirty = (specs, files) => files.length > 0 || Object.entries(specs).some(([, v]) => String(v ?? '').trim() !== '');
+const isDirty = (specs, files) => files.length > 0 || Object.values(specs).some(hasValue);
 
 /** New ticket with one or more products, each with its own requirement and reference images. */
+/** The design details a product in the list has filled in (reference no., gender, diamonds, gemstones; the centre stone is a ticked row). */
+function DesignSummary({ specs }) {
+  const rows = DESIGN_SPEC_LABELS.map(([key, label]) => [label, designSpecText(key, specs[key])]).filter(([, text]) => text);
+  if (!rows.length) return null;
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
+      {rows.map(([label, text]) => (
+        <div key={label} className="contents">
+          <dt className="text-muted-foreground">{label}</dt>
+          <dd className="whitespace-pre-line text-foreground">{text}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
 export default function TicketMultiForm({ onCreated }) {
   const storeId        = useSelector(selectActiveStoreId);
   const customerId     = useSelector(selectCartCustomerId);
@@ -207,6 +224,7 @@ export default function TicketMultiForm({ onCreated }) {
                     </Button>
                   </div>
                 </div>
+                <DesignSummary specs={p.specs} />
                 <p className="line-clamp-3 text-sm whitespace-pre-line text-foreground">{p.specs.requirement_notes}</p>
                 <div className="flex flex-wrap gap-2">
                   {p.files.map((f) => <TicketFileThumb key={f.id} file={f} />)}

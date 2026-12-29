@@ -40,6 +40,7 @@ export default function TicketingPage() {
         <>
           <TicketSummary rows={viewRows} range={range} ready={!isFetching && !isError} />
           <TicketList
+            sideTabs
             range={range}
             toolbar={<TicketDateRange value={range} onChange={setRange} />}
             onViewChange={onViewChange}

@@ -3,6 +3,11 @@
 import { useState } from 'react';
 import { Store, ChevronRight } from 'lucide-react';
 import { useSelector } from 'react-redux';
+import { useQuery } from '@tanstack/react-query';
+import { getStockPieces } from '@/services/inventoryService';
+import { stockAgeDays, formatDays } from '@/lib/inventory/stockAge';
+import { ageTone } from '@/components/features/branch-transfer/stockRequestUi';
+import APP_CONFIG from '@/constants/appConfig';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   Accordion, AccordionItem, AccordionTrigger, AccordionContent,
@@ -38,6 +43,36 @@ function StockQty({ qty, sellable = null }) {
         aria-hidden="true"
       />
       {label}
+    </span>
+  );
+}
+
+/**
+ * Days this product's pieces have been in one store's stock — "45 days", or "45–120 days" (newest–oldest) when the
+ * store has several. Billable pieces count; held (allocated) ones only when nothing else is there. Fetches that
+ * store's pieces only once its row is on screen (the panel is open).
+ */
+function StoreStockAge({ itemId, companyId }) {
+  const { data: ages = [] } = useQuery({
+    queryKey: ['store-piece-ages', itemId, companyId],
+    queryFn: async () => {
+      const rows = (await getStockPieces({ itemId, companyId, take: 50 }))?.data?.Entities ?? [];
+      const here = rows.filter((r) => r.company_id == null || r.company_id === companyId);
+      const free = here.filter((r) => !r.is_allocated);
+      return (free.length ? free : here).map(stockAgeDays).filter((d) => d != null).sort((a, b) => a - b);
+    },
+    enabled: !!itemId && !!companyId,
+    staleTime: APP_CONFIG.STALE_TIME.STOCK,
+  });
+  if (!ages.length) return null;
+  const newest = ages[0];
+  const oldest = ages[ages.length - 1];
+  return (
+    <span
+      title="Days in this store's stock"
+      className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium tabular-nums ${ageTone(oldest)}`}
+    >
+      {newest === oldest ? formatDays(oldest) : `${newest}–${formatDays(oldest)}`}
     </span>
   );
 }
@@ -140,6 +175,7 @@ export default function CrossStoreStockPanel({
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {itemId && parseFloat(store.pieces) > 0 && <StoreStockAge itemId={itemId} companyId={store.company_id} />}
                   <StockQty qty={store.pieces} sellable={isActive ? currentStoreSellable : null} />
                   {tappable && <ChevronRight size={14} className="text-muted-foreground" aria-hidden="true" />}
                 </div>

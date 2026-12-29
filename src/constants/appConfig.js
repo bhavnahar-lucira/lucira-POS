@@ -29,6 +29,9 @@ const APP_CONFIG = {
   // CONFIRMED LIVE 2026-10-02 (Diamond/Color Stone/Cubic Zirconia on this
   // tenant). Not an attribute_type_id lookup like the others above.
   CUSTOM_ESTIMATE_STONE_BASE_ITEM_ID: 13,
+  // Ticket diamond / gemstone dropdowns are built from OrnaVerse's raw stone items in these item groups
+  // (ItemGroups/List: 112 "Diamond", 113 "Color Stone") — CONFIRMED LIVE 2026-12-28.
+  TICKET_STONE_GROUPS: { DIAMOND: 112, GEMSTONE: 113 },
 
   // ── URD PURCHASE MASTER ITEMS ─────────────────────────────────────────────
   URD_MASTER_ITEMS: {

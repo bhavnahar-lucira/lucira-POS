@@ -23,7 +23,7 @@ import { useTicketAction } from '@/hooks/ticketing/useTickets';
 import { useMetalRates } from '@/hooks/settings/useMetalRates';
 import { useAttributeOptions, useKaratOptions } from '@/hooks/catalog/useCatalogFilterOptions';
 import APP_CONFIG from '@/constants/appConfig';
-import { TICKET_STATUS, advanceModeFields, goldKarat, ticketStatusLabel } from '@/lib/ticketing/constants';
+import { TICKET_STATUS, advanceModeFields, goldKarat, ticketStatusLabel, minAdvance, coversMinAdvance } from '@/lib/ticketing/constants';
 import { finalSku } from '@/lib/ticketing/normalize';
 import { useSelector } from 'react-redux';
 import BankPosSelect from '@/components/features/checkout/BankPosSelect';
@@ -39,7 +39,9 @@ import { resolveDocumentDateTime } from '@/lib/dateUtils';
 import { selectActiveStoreId } from '@/store/slices/storeSlice';
 import PhoneLink from '@/components/shared/PhoneLink';
 import { formatAmountOrDash } from '@/lib/priceUtils';
+import { DESIGN_SPEC_KEYS, DESIGN_SPEC_LABELS, designSpecText } from '@/lib/ticketing/designSpecs';
 import CheckoutPaymentSection from '@/components/features/checkout/CheckoutPaymentSection';
+import { roundTotal, workflowTotal, WORKFLOW_TOTAL_LABELS } from '@/lib/ticketing/quotePrefill';
 
 export const STATUS_TONES = {
   awaiting_g2d: 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200',
@@ -117,9 +119,15 @@ export const formatProfileDate = (value) => {
 };
 
 export const formatSpec = (key, value) => {
+  if (DESIGN_SPEC_KEYS.includes(key)) return designSpecText(key, value) ?? '—';
   if (value == null || value === '') return '—';
   return key === 'budget' ? formatAmountOrDash(value) : String(value);
 };
+
+/** The design details (reference design no., gender, diamonds, gemstones) a request has filled in. */
+export const designSpecRows = (specs = {}) => DESIGN_SPEC_LABELS
+  .map(([key, label]) => [label, designSpecText(key, specs[key])])
+  .filter(([, value]) => value);
 
 export const designFiles = (design) => design.files.map((f) => ({
   ...f,
@@ -354,7 +362,7 @@ export function FinalDetails({ details }) {
 
       <div className="flex flex-col gap-1.5 rounded-lg bg-muted/50 p-3 text-sm">
         {[
-          ['Sub total', details.subTotal],
+          ['Sub total (excl. GST)', details.subTotal],
           ['Tax', details.taxAmount],
           ['Round off', details.roundOff],
           ['Net amount', details.netAmount],
@@ -376,22 +384,29 @@ export function FinalDetails({ details }) {
 function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, advanceReceipt, onReceiptCreated }) {
   const requested = ticket.requested_specs ?? {};
   const advanceReceiptId = advanceReceipt?.id ?? null;
-  const [order, setOrder] = useState(() => ({
-    order_date: todayIso(),
-    order_amount: '',
-    amount_received: advanceReceipt?.amount ?? '',
-    advance_received_on: advanceReceipt?.date ?? todayIso(),
-    payment_mode_id: '',
-    bank_pos_id: '',
-    reference_no: '',
-    expected_delivery_date: '',
-    karat: ticket.specs?.karat ?? requested.karat ?? '',
-    metal: ticket.specs?.metal ?? requested.metal ?? '',
-    size: ticket.specs?.size ?? requested.size ?? '',
-    description: ticket.specs?.description ?? requested.description ?? '',
-    remarks: '',
-  }));
+  const [order, setOrder] = useState(() => {
+    // Prefilled with the workflow's total excluding GST; staff can change it.
+    const orderAmount = workflowTotal(ticket) ? String(workflowTotal(ticket).amount) : '';
+    return {
+      order_date: todayIso(),
+      order_amount: orderAmount,
+      // The advance is mandatory: it starts at 10% of the order amount and follows it until staff type their own figure.
+      amount_received: advanceReceipt?.amount ?? (minAdvance(orderAmount) || ''),
+      advance_received_on: advanceReceipt?.date ?? todayIso(),
+      payment_mode_id: '',
+      bank_pos_id: '',
+      reference_no: '',
+      expected_delivery_date: '',
+      karat: ticket.specs?.karat ?? requested.karat ?? '',
+      metal: ticket.specs?.metal ?? requested.metal ?? '',
+      size: ticket.specs?.size ?? requested.size ?? '',
+      description: ticket.specs?.description ?? requested.description ?? '',
+      remarks: '',
+    };
+  });
   const set = (key) => (e) => setOrder({ ...order, [key]: e?.target ? e.target.value : e });
+  const [advanceEdited, setAdvanceEdited] = useState(false);
+  const leastAdvance = minAdvance(order.order_amount);
 
   const { options: metalOptions } = useAttributeOptions(APP_CONFIG.ATTRIBUTE_TYPES.METAL_COLOR);
   const { options: karatOptions } = useKaratOptions();
@@ -418,6 +433,8 @@ function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, a
     order.expected_delivery_date && order.order_date && order.expected_delivery_date <= order.order_date && 'expected delivery date after the order date',
     !order.karat && 'karat',
     !goldRate && "today's gold rate",
+    Number(order.order_amount) > 0 && !coversMinAdvance(order.amount_received, order.order_amount)
+      && `an advance of at least ${formatAmountOrDash(leastAdvance)} (10% of the order amount)`,
     hasAdvance && !order.advance_received_on && 'advance received date',
   ].filter(Boolean);
   const creditPayments = advanceCredit ? [advanceCredit.payment(Number(order.amount_received) || 0)] : null;
@@ -531,7 +548,17 @@ function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, a
             <Input id="co-date" className="h-11" type="date" max={todayIso()} value={order.order_date} onChange={set('order_date')} />
           </FormField>
           <FormField label="Order amount (₹)" htmlFor="co-amount" required>
-            <Input id="co-amount" className="h-11" type="number" min="0" inputMode="decimal" value={order.order_amount} onChange={set('order_amount')} />
+            <Input
+              id="co-amount" className="h-11" type="number" min="0" inputMode="decimal" value={order.order_amount}
+              onChange={(e) => {
+                const value = e.target.value;
+                const follow = !advanceEdited && !receiptLocked && !advanceCredit;
+                setOrder((o) => ({ ...o, order_amount: value, ...(follow && { amount_received: minAdvance(value) || '' }) }));
+              }}
+            />
+            {workflowTotal(ticket) && (
+              <p className="text-xs text-muted-foreground">{WORKFLOW_TOTAL_LABELS[workflowTotal(ticket).source]}: {formatAmountOrDash(workflowTotal(ticket).amount)}</p>
+            )}
           </FormField>
           <FormField label={`Gold rate (₹/g)${order.karat ? ` · today, ${order.karat}` : ''}`} htmlFor="co-rate" required>
             <Input
@@ -597,8 +624,14 @@ function ConfirmOrderDialog({ ticket, isOpen, onOpenChange, isPending, onSave, a
               ))}
             </div>
           )}
-          <FormField label="Amount received (₹)" htmlFor="co-received">
-            <Input id="co-received" className="h-11" type="number" min="0" inputMode="decimal" disabled={receiptLocked} value={order.amount_received} onChange={set('amount_received')} />
+          <FormField label="Amount received (₹)" htmlFor="co-received" required>
+            <Input
+              id="co-received" className="h-11" type="number" min={leastAdvance || 0} inputMode="decimal" disabled={receiptLocked} value={order.amount_received}
+              onChange={(e) => { setAdvanceEdited(true); set('amount_received')(e); }}
+            />
+            {leastAdvance > 0 && (
+              <p className="text-xs text-muted-foreground">Minimum advance: {formatAmountOrDash(leastAdvance)} (10% of the order amount)</p>
+            )}
           </FormField>
           <FormField label="Advance received date" htmlFor="co-adv-date" required={hasAdvance}>
             <Input id="co-adv-date" className="h-11" type="date" max={todayIso()} disabled={receiptLocked} value={order.advance_received_on} onChange={set('advance_received_on')} />
@@ -887,8 +920,10 @@ export default function TicketDetail({ ticket, partyId }) {
           >
             {status === TICKET_STATUS.G2D_NOT_POSSIBLE && <NotPossibleNotice info={ticket.not_possible} canResubmit={false} />}
             <InfoGrid items={SPEC_LABELS.map(([key, label]) => [label, formatSpec(key, requested[key])])} />
+            {designSpecRows(requested).length > 0 && <InfoGrid items={designSpecRows(requested)} />}
             {requested.requirement_notes && <TextBlock label="Requirement">{requested.requirement_notes}</TextBlock>}
             {requested.description && <TextBlock label="Description / discount & offer">{requested.description}</TextBlock>}
+            {ticket.latest_cad_remark && <TextBlock label="Latest CAD remarks">{ticket.latest_cad_remark}</TextBlock>}
             {ticket.reference_images?.length > 0 && (
               <div className="flex flex-col gap-1.5">
                 <span className="text-xs text-muted-foreground">Reference images</span>
@@ -918,10 +953,13 @@ export default function TicketDetail({ ticket, partyId }) {
                 </div>
                 {estimate.changes.length > 0 && (
                   <InfoGrid
-                    items={estimate.changes.map((c) => [
-                      c.field,
-                      `${c.to ?? '—'}${c.from && c.from !== c.to ? ` (requested ${c.from})` : ''}`,
-                    ])}
+                    items={[
+                      ...estimate.changes.map((c) => [
+                        c.field,
+                        `${c.to ?? '—'}${c.from && c.from !== c.to ? ` (requested ${c.from})` : ''}`,
+                      ]),
+                      ...(roundTotal(estimate) != null ? [['Total (excl. GST)', formatAmountOrDash(roundTotal(estimate))]] : []),
+                    ]}
                   />
                 )}
                 {estimate.note && <TextBlock label="CAD remarks">{estimate.note}</TextBlock>}

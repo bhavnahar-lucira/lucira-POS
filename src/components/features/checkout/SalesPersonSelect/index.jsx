@@ -17,7 +17,7 @@ export default function SalesPersonSelect({ companyId, value, onChange, placehol
       onValueChange={(v) => onChange(Number(v))}
       disabled={isLoading}
     >
-      <SelectTrigger className="h-11 w-full">
+      <SelectTrigger className="w-full data-[size=default]:h-11">
         <SelectValue placeholder={isLoading ? 'Loading…' : placeholder} />
       </SelectTrigger>
       <SelectContent className="max-h-56 overflow-y-auto">

@@ -230,6 +230,48 @@ async function ticketDocumentNos(docs, env) {
 const ticketOrderNumbers = (ticket) => [...new Set([ticket.order_number, ticket.orderNumber, `#ORD-${ticket.ticket_number}`].filter(Boolean))];
 
 /** The workflow panel's current stage for a ticket's order (matched by the panel order no., then the POS order no.), or null. */
+const upper = (v) => (v == null ? '' : String(v).trim().toUpperCase());
+
+/**
+ * The workflow panel's special instructions for a ticket's order: the `special_instructions` of each line of the
+ * purchase invoice it records (they appear once the order reaches the Purchase Invoice stage). Each is matched
+ * to the ticket product ordered as that OrnaVerse item, when one is.
+ */
+function workflowSpecialInstructions(d, ticket) {
+  const productByCode = new Map();
+  for (const item of ticket.items ?? []) {
+    const code = upper(item.estimation?.erp_item_code);
+    if (code) productByCode.set(code, item.item_id);
+  }
+  for (const row of ticket.erp_items ?? []) {
+    const code = upper(row?.item_code);
+    if (code && row.line_id && !productByCode.has(code)) productByCode.set(code, row.line_id);
+  }
+  // Older tickets record only the CAD design code, the second part of the item code (LJ-COCAD573-18YGLGD-7).
+  const productByDesign = new Map();
+  for (const item of ticket.items ?? []) {
+    const design = upper(item.specs?.design_code ?? item.specs?.designCode);
+    if (design) productByDesign.set(design, item.item_id);
+  }
+  const productFor = (itemCode) => productByCode.get(upper(itemCode)) ?? productByDesign.get(upper(itemCode).split('-')[1]) ?? null;
+  const seen = new Set();
+  const out = [];
+  for (const line of d.purchaseInvoice?.lineItems ?? []) {
+    const text = typeof line?.special_instructions === 'string' ? line.special_instructions.trim() : '';
+    if (!text) continue;
+    const key = `${upper(line.item_code)}|${text}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      item_code: line.item_code || null,
+      item_name: line.item_name || null,
+      item_id: productFor(line.item_code),
+      text,
+    });
+  }
+  return out;
+}
+
 export async function getWorkflowStatusForTicket(ticket) {
   if (workflowOnPostgres()) {
     // The live panel lists a ticket's order under the OrnaVerse order it placed ("#PN1-RPO-…").
@@ -237,7 +279,10 @@ export async function getWorkflowStatusForTicket(ticket) {
     const posDoc = ticket.pos_order?.document_no;
     const d = posDoc ? (await workflowDocsByDocumentNos([posDoc])).get(posDoc) : null;
     if (d) {
-      return { order_number: d.orderNumber ?? null, current_step: d.currentStep ?? null, status: d.status ?? null, updated_at: d.updatedAt ?? null };
+      return {
+        order_number: d.orderNumber ?? null, current_step: d.currentStep ?? null, status: d.status ?? null, updated_at: d.updatedAt ?? null,
+        special_instructions: workflowSpecialInstructions(d, ticket),
+      };
     }
   }
   const col = (await getWebsiteDb()).collection(COLLECTION);

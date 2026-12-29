@@ -1,9 +1,10 @@
 // SERVER-ONLY. Actions on a multi-product ticket (format 2). Product fields live in items[] under the same
 // names a single-product ticket uses at the top level, so the workflow panel writes the same fields per product.
-import { TICKET_STATUS, PANEL_STATE, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS, itemNumber } from './constants';
+import { TICKET_STATUS, PANEL_STATE, TICKET_ITEM_MAX_FILES, TICKET_MAX_ITEMS, itemNumber, minAdvance, coversMinAdvance } from './constants';
 import { ticketDesigns, g2dEstimates, itemView, itemStatus, requestedSpecs, canConfirmOrder, multiTicketStatus } from './normalize';
 import { claimFiles, historyEntry, getTodayGoldRate, commentEntry, resubmitFields } from './server';
 import { postUpstream } from '@/lib/reports/serverAccess';
+import { specChanges as changedSpecs } from './designSpecs';
 import { verifyAdvanceCredit } from './advanceCredit';
 
 const fail = (error, status = 409) => ({ error, status });
@@ -94,6 +95,17 @@ export async function buildMultiAction({ input, ticket, session, store, request,
       if (!latest || latest.round !== sent.get(item.item_id).round) {
         return fail('The products on this ticket have changed. Refresh and try again.');
       }
+    }
+
+    // No order goes through without an advance: everything received on the ticket must cover 10% of every confirmed
+    // product's order amount, these included.
+    const confirmedAmount = active.filter((i) => i.order_details && !sent.has(i.item_id))
+      .reduce((t, i) => t + (Number(i.order_details.order_amount) || 0), 0)
+      + input.order.items.reduce((t, i) => t + i.order_amount, 0);
+    const advanceSoFar = (ticket.advances ?? []).reduce((t, a) => t + (Number(a.amount) || 0), 0);
+    if (!coversMinAdvance(advanceSoFar + (input.order.amount_received || 0), confirmedAmount)) {
+      const short = minAdvance(confirmedAmount) - advanceSoFar;
+      return fail(`Collect an advance of at least ₹${Math.max(short, 0)} — the ticket needs 10% of the order amount as advance.`);
     }
 
     // Rates are always today's from OrnaVerse for each product's karat, never the client's figure.
@@ -299,9 +311,7 @@ export async function buildMultiAction({ input, ticket, session, store, request,
       return fail(`A product can have up to ${TICKET_ITEM_MAX_FILES} reference images.`, 400);
     }
     const requested = requestedSpecs(item);
-    const specChanges = Object.fromEntries(Object.entries(input.specs)
-      .filter(([key, value]) => JSON.stringify(requested[key] ?? null) !== JSON.stringify(value))
-      .map(([key, value]) => [key, { from: requested[key] ?? null, to: value }]));
+    const specChanges = changedSpecs(requested, input.specs);
     if (!Object.keys(specChanges).length && !input.file_ids.length) return fail('Nothing was changed.', 400);
     const newImages = await claimFiles(request, input.file_ids, ticket.ticket_number);
     if (!newImages) return fail('One or more uploaded files are invalid. Please re-upload.', 400);
@@ -332,9 +342,7 @@ export async function buildMultiAction({ input, ticket, session, store, request,
       return fail(`A product can have up to ${TICKET_ITEM_MAX_FILES} reference images.`, 400);
     }
     const requested = requestedSpecs(item);
-    const specChanges = Object.fromEntries(Object.entries(input.specs)
-      .filter(([key, value]) => JSON.stringify(requested[key] ?? null) !== JSON.stringify(value))
-      .map(([key, value]) => [key, { from: requested[key] ?? null, to: value }]));
+    const specChanges = changedSpecs(requested, input.specs);
     const newImages = await claimFiles(request, input.file_ids, ticket.ticket_number);
     if (!newImages) return fail('One or more uploaded files are invalid. Please re-upload.', 400);
     const built = resubmitFields({ session, store, source: item, specChanges, remarks: input.remarks, newImages, now });
