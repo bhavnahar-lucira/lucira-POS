@@ -1,5 +1,7 @@
 // SERVER-ONLY. Ties a buyer to the calls their store's FreJun line made to them.
 import { getUserStoresCached, postUpstream } from '@/lib/reports/serverAccess';
+import { storeJcListRequest, uniqueJcs } from '@/lib/storeJcs';
+import API from '@/constants/apiEndpoints';
 import { getFrejunCalls } from '@/lib/frejun/frejunClient';
 import { matchStoreByNameOrCode } from '@/lib/frejun/storeMapping';
 import { resolveAllAgents } from '@/lib/frejun/agentInfo';
@@ -26,13 +28,13 @@ export async function resolveBuyerStore(session, companyId) {
 
 const employeeCache = new Map();
 
-/** The store's OrnaVerse employees (the same JC list checkout uses), cached 10 min per store. */
+/** The store's JCs — the same list checkout shows (see hrService.getEmployeesByCompany), cached 30 s per store. */
 export async function listStoreEmployees(session, companyId) {
   const key = `${session.env}|${companyId}`;
   const hit = employeeCache.get(key);
-  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return hit.rows;
-  const json = await postUpstream(session, 'Services/HR/Employee/List', { Take: 5000, company_id: companyId });
-  const rows = (json?.Entities ?? []).filter((e) => Number.isInteger(e.employee_id) && e.employee_name);
+  if (hit && Date.now() - hit.at < 30 * 1000) return hit.rows;
+  const json = await postUpstream(session, API.HR.EMPLOYEE_COMPANY_LIST, storeJcListRequest(companyId));
+  const rows = uniqueJcs(json?.Entities).filter((e) => Number.isInteger(e.employee_id) && e.employee_name);
   employeeCache.set(key, { at: Date.now(), rows });
   return rows;
 }

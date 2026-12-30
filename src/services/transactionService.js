@@ -112,12 +112,16 @@ export async function getRefundDetail(transactionId) {
 // and its receipt must carry the credit's transaction_id.
 
 /**
- * Delete (void) a refund.
+ * Cancel (void) a refund. OrnaVerse's Refund service has no Delete any more (read live 2026-12-30): it cancels
+ * like every OrnaVerse document, { EntityId, Entity } with the full refund. Name kept for its callers.
  * @param {number} transactionId
  */
 export async function deleteRefund(transactionId) {
-  const response = await axiosInstance.post(API.REFUNDS.DELETE, {
+  const entity = (await getRefundDetail(transactionId))?.Entity;
+  if (!entity) throw new Error('Could not load the refund to cancel it.');
+  const response = await axiosInstance.post(API.REFUNDS.CANCEL, {
     EntityId: transactionId,
+    Entity: entity,
   });
   return response.data;
 }

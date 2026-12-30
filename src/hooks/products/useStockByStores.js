@@ -22,18 +22,23 @@ export function useStockByStores(itemId, { noCache = false } = {}) {
 
       // Group by company_id so each store appears once,
       // summing pieces across multiple locations in the same store.
+      // `locations` keeps the split OrnaVerse's own Stock tab shows (Finish Goods, Reserved Against Order, …).
       const storeMap = new Map();
       for (const entry of entities) {
         const id = entry.company_id;
-        if (storeMap.has(id)) {
-          storeMap.get(id).pieces += entry.pieces ?? 0;
-        } else {
+        const pieces = entry.pieces ?? 0;
+        const location = String(entry.location_name ?? '').trim() || 'Unspecified';
+        if (!storeMap.has(id)) {
           storeMap.set(id, {
             company_id:  entry.company_id,
             companyname: entry.companyname,
-            pieces:      entry.pieces ?? 0,
+            pieces:      0,
+            locations:   {},
           });
         }
+        const store = storeMap.get(id);
+        store.pieces += pieces;
+        store.locations[location] = (store.locations[location] ?? 0) + pieces;
       }
       return Array.from(storeMap.values());
     },

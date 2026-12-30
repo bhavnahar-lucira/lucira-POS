@@ -26,8 +26,12 @@ import API from '@/constants/apiEndpoints';
  */
 export async function getCustomerCredits({ partyId }) {
   if (!partyId) return [];
+  // Same flags as OrnaVerse's Refund "Customer Credits" picker, so order-advance credit (e.g. from a cancelled
+  // order's "Refund Credit") and buyback credit are listed too.
   const response = await axiosInstance.post(API.REFUNDS.CUSTOMER_CREDITS, {
     party_id: partyId,
+    include_buyback_credit: true,
+    include_order_advance_credit: true,
   });
   return response.data?.Entities ?? [];
 }
@@ -35,9 +39,11 @@ export async function getCustomerCredits({ partyId }) {
 /**
  * Maps an outstanding-credit row into the receipt entry a refund needs.
  *
- * `transaction_id` is what actually links the refund to the credit —
- * omitting it (while still sending document_no/document_id) saves cleanly
- * but settles nothing; the credit stays outstanding.
+ * `ref_transaction_id` (the credit's transaction_id) is what links the refund
+ * to the credit, as in OrnaVerse's own Refund form. Older code sent it as
+ * `transaction_id`, which saved cleanly but settled nothing — that is the
+ * likely cause of the "credit stays outstanding" limitation noted below
+ * (to be confirmed with a live refund).
  *
  * `ref_document_no` (the refund's own document number) is deliberately not
  * set here — the server assigns it; see stampRefDocumentNo below for why we
@@ -46,9 +52,12 @@ export async function getCustomerCredits({ partyId }) {
  * @param {object} credit — a row from getCustomerCredits()
  * @param {number} amount — how much of it to settle 
  */
-function toRefundReceipt(credit, amount) {
+function toRefundReceipt(credit, amount, partyId) {
   return {
-    transaction_id:     credit.transaction_id,   // ← the actual linkage
+    // The link to the credit, as OrnaVerse's Refund form sends it (2026-12-30). On a refund's receipt line,
+    // transaction_id is the REFUND's own id (OrnaVerse fills it on save), so the credit goes in
+    // ref_transaction_id — sending it as transaction_id is the likely reason credits used to stay outstanding.
+    ref_transaction_id: credit.transaction_id,
     document_id:        credit.document_id,
     document_no:        credit.document_no,
     document_date:      credit.document_date,
@@ -58,7 +67,7 @@ function toRefundReceipt(credit, amount) {
     mode_id:            credit.mode_id,
     mode_code:          credit.mode_code,
     amount,
-    party_id:           credit.party_id,
+    party_id:           credit.party_id ?? partyId,
     ref_document_id:    126,   // POS Refund — see APP_CONFIG.DOCUMENT_TYPES.REFUND
     allow_partial:      credit.allow_partial ?? false,
   };
@@ -227,7 +236,7 @@ export async function createRefund({
     // HOW the money leaves
     details: payoutList,
     // WHICH credits are knocked off
-    receipts: credits.map(({ credit, amount }) => toRefundReceipt(credit, amount)),
+    receipts: credits.map(({ credit, amount }) => toRefundReceipt(credit, amount, partyId)),
     // document_no deliberately omitted — the server assigns it.
   };
 

@@ -27,6 +27,8 @@ const API = {
   // ─────────────────────────────────────────────────────────────────────────
   HR: {
     EMPLOYEE_LIST: 'Services/HR/Employee/List',
+    // A store's jewelry consultants as OrnaVerse's own POS lists them (employee ↔ store links).
+    EMPLOYEE_COMPANY_LIST: 'Services/HR/EmployeesCompanyRel/List',
   },
 
   SETTINGS: {
@@ -147,6 +149,7 @@ const API = {
     UPDATE:         'Services/POS/Order/Update',
     POST:           'Services/POS/Order/Post',
     CANCEL:         'Services/POS/Order/Cancel',
+    UNUSED_ADVANCE: 'Services/POS/Order/UnusedAdvance',
     RETRIEVE:       'Services/POS/Order/Retrieve',
     RECEIPT_LIST:   'Services/POS/OrderReceipt/List',
     LIST:           'Services/POS/Order/List',
@@ -238,7 +241,8 @@ const API = {
   REFUNDS: {
     CREATE:           'Services/POS/Refund/Create',
     UPDATE:           'Services/POS/Refund/Update',
-    DELETE:           'Services/POS/Refund/Delete',
+    DELETE:           'Services/POS/Refund/Delete', // no longer in OrnaVerse's Refund service — use CANCEL
+    CANCEL:           'Services/POS/Refund/Cancel',
     RETRIEVE:         'Services/POS/Refund/Retrieve',
     LIST:             'Services/POS/Refund/List',
     CUSTOMER_CREDITS: 'Services/POS/POSReceiptsSelect/List',

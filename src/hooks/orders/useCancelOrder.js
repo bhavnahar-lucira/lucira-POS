@@ -12,16 +12,23 @@ export function useCancelOrder() {
   const sessionCtx = useSessionTrackingContext();
 
   return useMutation({
-    mutationFn: (transactionId) => cancelOrder(transactionId),
+    // Accepts a transaction id, or { transactionId, advanceChoice } when the order has unused advance.
+    mutationFn: (arg) => {
+      const { transactionId, advanceChoice } = typeof arg === 'object' && arg !== null ? arg : { transactionId: arg };
+      return cancelOrder(transactionId, { advanceChoice });
+    },
 
-    onSuccess: (_data, transactionId) => {
+    onSuccess: (_data, arg) => {
+      const transactionId = arg?.transactionId ?? arg;
       toast.success(TOAST.ORDERS.CANCELLED);
       tracker.track(EVENTS.ORDER_CANCELLED, { transactionId, ...sessionCtx });
       queryClient.invalidateQueries({ queryKey: ['orders'] });
     },
 
-    onError: (error, transactionId) => {
-      toast.error(TOAST.ORDERS.CANCEL_FAILED);
+    onError: (error, arg) => {
+      const transactionId = arg?.transactionId ?? arg;
+      // Show OrnaVerse's reason (e.g. a ledger or permission problem), not only the generic line.
+      toast.error(TOAST.ORDERS.CANCEL_FAILED, { description: error?.serverMessage ?? error?.message ?? undefined });
       tracker.track(EVENTS.ORDER_CANCEL_FAILED, {
         transactionId,
         error: error?.message ?? 'unknown',

@@ -24,6 +24,7 @@ import { recordBuyerPurchase } from '@/lib/checkout/recordBuyerPurchase';
 import { runTicketAction } from '@/services/ticketingService';
 import { QUERY_KEYS } from '@/constants/queryKeys';
 import { withResolvedAttributes } from '@/lib/ticketing/attributeMatch';
+import { getGoldRateLockPercent, isGoldRateLockEligible, lockGoldRateOnLines } from '@/lib/checkout/goldRateLock';
 
 function buildOrderEntity({
   lineItems, promotionDetails,
@@ -113,12 +114,13 @@ export function useCreateOrder() {
      *   narration?:    string,
      *   specialInstructions?: string, // saved on every order line (OrderItemsRow.special_instructions)
      *   deliveryDate?: string|null,   // YYYY-MM-DD; only when changed from OrnaVerse's default (OrderItemsRow.delivery_date)
+     *   confirmGoldLock?: () => Promise<boolean>, // asked when the order is eligible for a gold rate lock; true = lock
      * }} params
      */
     mutationFn: async ({
       paymentModes, salesPersonId, pricedLineItems,
       promotionDetails: promotionDetailsArg, narration, panNumber,
-      specialInstructions, deliveryDate,
+      specialInstructions, deliveryDate, confirmGoldLock,
     }) => {
       if (!headerConfig.isReady) {
         if (headerConfig.isError) headerConfig.refetch();
@@ -187,14 +189,29 @@ export function useCreateOrder() {
         lineItems = lineItems.map((row) => ({ ...row, delivery_date: `${deliveryDate}T00:00:00` }));
       }
 
-      const entity = buildOrderEntity({
-        lineItems, promotionDetails,
+      const entityFor = (rows) => buildOrderEntity({
+        lineItems: rows, promotionDetails,
         customerId, customerName, customerMobile,
         activeStoreId, paymentModes, narration,
         salesPersonId, exchangeRate, headerConfig,
         fulfillmentOrderNo,
         panNumber,
       });
+      let entity = entityFor(lineItems);
+
+      // Gold rate lock, as OrnaVerse's counter asks it (lib/checkout/goldRateLock.js): on the order's own
+      // receipt and net amounts, against the store's live policy. Unreadable policy → not asked, as in OrnaVerse.
+      if (confirmGoldLock) {
+        const percent = await getGoldRateLockPercent().catch((err) => {
+          console.warn('[useCreateOrder] gold rate lock policy could not be read', err);
+          return 0;
+        });
+        if (isGoldRateLockEligible({ receiptAmount: entity.receipt_amount, netAmount: entity.net_amount, percent })
+          && await confirmGoldLock()) {
+          lineItems = lockGoldRateOnLines(lineItems);
+          entity = entityFor(lineItems);
+        }
+      }
 
       // Step 1: Create draft order. `stage` is stamped on the error so the
       // handler can tell create from post without sniffing the message.

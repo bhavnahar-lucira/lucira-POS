@@ -108,13 +108,39 @@ export async function updateOrder(transactionId, orderEntity) {
 }
 
 /**
- * Cancel a POS order.
+ * Paid advance on an order that no bill has used yet: OrnaVerse's own Cancel asks this first
+ * (POS/Order/UnusedAdvance → { Amount }).
  * @param {number} transactionId
+ * @returns {Promise<number>}
+ */
+export async function getOrderUnusedAdvance(transactionId) {
+  const response = await axiosInstance.post(API.ORDERS.UNUSED_ADVANCE, { EntityId: transactionId });
+  const amount = Number(response.data?.Amount ?? response.data?.amount ?? 0);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+/** What happens to an order's unused advance when it is cancelled (OrnaVerse's advance_cancel_choice). */
+export const ORDER_ADVANCE_CANCEL_CHOICE = {
+  REFUND_CREDIT: 1, // moved to the customer's wallet credit, usable for a refund only
+  POS_RECEIPT: 2,   // a posted POS Advance Receipt (Order Advance mode), usable in any transaction
+};
+
+/**
+ * Cancel a posted order the way OrnaVerse's own counter does: { EntityId, Entity } with the full order, and
+ * advance_cancel_choice when the order has unused advance. Sending only EntityId fails for a paid order with
+ * "Customer receivable ledger is missing." (HO-RPO-12-26-00023, 2026-12-30).
+ * @param {number} transactionId
+ * @param {{ advanceChoice?: 1|2 }} [options]
  * @returns {Promise<object>} OrnaVerse response
  */
-export async function cancelOrder(transactionId) {
+export async function cancelOrder(transactionId, { advanceChoice } = {}) {
+  const { Entity } = await getOrderDetail(transactionId);
+  if (!Entity) throw new Error('Could not load the order to cancel it.');
+  const entity = { ...Entity, transaction_id: Entity.transaction_id ?? transactionId };
+  if (advanceChoice != null) entity.advance_cancel_choice = advanceChoice;
   const response = await axiosInstance.post(API.ORDERS.CANCEL, {
     EntityId: transactionId,
+    Entity: entity,
   });
   return response.data;
 }

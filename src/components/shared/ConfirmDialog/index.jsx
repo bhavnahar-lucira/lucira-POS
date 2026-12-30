@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
  *   onConfirm: () => void,
  *   onCancel?: () => void,
  *   confirmVariant?: 'default' | 'destructive',
+ *   showCloseButton?: boolean, // false for a question that must be answered with one of the two buttons
  * }} props
  */
 export default function ConfirmDialog({
@@ -33,6 +34,7 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
   confirmVariant = 'destructive',
+  showCloseButton = true,
 }) {
   const handleCancel = () => {
     onCancel?.();
@@ -46,7 +48,7 @@ export default function ConfirmDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent showCloseButton={showCloseButton}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

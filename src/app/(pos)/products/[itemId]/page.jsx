@@ -206,6 +206,18 @@ function ProductDetailScreen() {
     : null;
     
   const activeSku = livePricing?.sku && livePricing.sku.trim() ? livePricing.sku : null;
+  // The physical piece this page is pricing (the picked one, else the one the price came from, else the only
+  // free piece) — its HUID and certificate, as OrnaVerse POS shows in its product header.
+  const shownPiece = useMemo(() => {
+    const byId = (id) => (id != null ? storePieces.find((pc) => pc.stock_journal_id === id) : null);
+    return byId(selectedPieceId)
+      ?? byId(livePricing?.stock_journal_id)
+      ?? (activeSku ? storePieces.find((pc) => pc.sku === activeSku) : null)
+      ?? (freePieces.length === 1 ? freePieces[0] : null);
+  }, [storePieces, freePieces, selectedPieceId, livePricing, activeSku]);
+  const pieceText = (v) => (v != null && String(v).trim() && String(v).trim() !== 'NA' ? String(v).trim() : null);
+  const shownHuid = pieceText(shownPiece?.huid);
+  const shownCert = pieceText(shownPiece?.certificate_no);
   const shopifyIds = useMemo(() => resolveShopifyIds({
     externalProductId,
     handle:   shopifyHandle,
@@ -437,6 +449,8 @@ function ProductDetailScreen() {
                   <p className="text-xs text-muted-foreground mt-0.5">
                     Item Code: {activeCode}
                     {activeSku && <> · SKU: {activeSku}</>}
+                    {shownHuid && <> · HUID: {shownHuid}</>}
+                    {shownCert && <> · Cert: {shownCert}</>}
                   </p>
                 )}
               </div>

@@ -19,7 +19,6 @@ import {
   RefreshCw,
   Plus,
   X,
-  AlertCircle,
   Check,
   Repeat,
   Wallet,
@@ -976,7 +975,7 @@ function RefundNewForm({ onDone }) {
           Credit to Refund <span className="text-destructive">*</span>
         </Label>
         <p className="text-xs text-muted-foreground -mt-1">
-          A refund pays out credit from a return, exchange or buy back.
+          A refund pays out credit from a return, exchange, buy back or a cancelled order&apos;s advance.
         </p>
 
         {!customerId ? (
@@ -992,7 +991,7 @@ function RefundNewForm({ onDone }) {
             className="border-0 py-6"
             icon={CreditCard}
             title="No outstanding credit."
-            description="Raise a return, exchange or buy back first — a refund settles the credit it creates."
+            description="Raise a return, exchange or buy back, or cancel an order with “Refund Credit”, first — a refund settles the credit it creates."
           />
         ) : (
           <div className="flex flex-col gap-2 max-h-96 overflow-y-auto pr-1">
@@ -1057,13 +1056,7 @@ function RefundNewForm({ onDone }) {
       >
         {isSubmitting ? 'Processing Refund…' : 'Submit Refund'}
       </Button>
-      
-      <p className="flex items-start gap-1.5 text-xs text-muted-foreground -mt-2">
-        <AlertCircle size={13} className="shrink-0 mt-0.5 text-status-made-order" aria-hidden="true" />
-        The selected credit(s) may still show as outstanding after this — OrnaVerse
-        doesn&apos;t reliably mark them settled yet. Track paid-out refunds manually
-        until that&apos;s confirmed fixed.
-      </p>
+
     </form>
   );
 }

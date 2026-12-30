@@ -234,6 +234,10 @@ function tooLarge(limitBytes) {
   );
 }
 
+// Every OrnaVerse cancel endpoint (POS/Order/Cancel, POS/Invoice/Cancel, Inventory/BranchOut/Cancel, …), plus
+// POS/Refund/Delete, which is how a refund is undone.
+const CANCEL_PATH = /(\/Cancel|\/POS\/Refund\/Delete)\/?$/i;
+
 async function proxy(request, { params }) {
   const { path } = await params;
   const resolvedPath = path.join('/');
@@ -292,6 +296,17 @@ async function proxy(request, { params }) {
       return new Response(
         JSON.stringify({ error: 'too_many_requests', error_description: 'Too many requests. Please slow down.' }),
         { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': String(proxyLimit.retryAfterSeconds) } },
+      );
+    }
+
+    // Cancelling anything (orders, invoices, reserves, returns, receipts, transfers…) is for the super admin
+    // login only — store logins must not cancel from the POS (decided 2026-12-30). Checked here, on the signed
+    // session, so hiding the buttons is not the only guard. Server-side flows that cancel through their own
+    // OrnaVerse call (branch-transfer approvals) don't pass through this proxy.
+    if (CANCEL_PATH.test(resolvedPath) && !session.isSuperAdmin) {
+      return new Response(
+        JSON.stringify({ error: 'forbidden', error_description: 'Only an admin login can cancel from the POS.' }),
+        { status: 403, headers: { 'Content-Type': 'application/json' } },
       );
     }
 

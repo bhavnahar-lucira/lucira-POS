@@ -20,6 +20,7 @@ import { buildReceiptDetails } from '@/lib/checkout/documentFields';
 import { downloadDocumentList } from '@/lib/documentListExport';
 import APP_CONFIG from '@/constants/appConfig';
 import { selectActiveStoreId } from '@/store/slices/storeSlice';
+import { selectIsSuperAdmin } from '@/store/slices/authSlice';
 import { formatAmount } from '@/lib/priceUtils';
 
 const STATUS = {
@@ -163,7 +164,7 @@ function ReserveCard({ r, highlight, onCancel }) {
             <IndianRupee size={14} aria-hidden="true" /> Pay
           </Button>
         )}
-        {r.document_status === 1 && (
+        {r.document_status === 1 && onCancel && (
           <Button size="sm" variant="outline" className="gap-1 text-status-error" onClick={() => onCancel(r)}>
             <XCircle size={14} aria-hidden="true" /> Cancel reserve
           </Button>
@@ -182,6 +183,8 @@ function ReservationsScreen() {
   const [filter, setFilter] = useState('active');
   const [search, setSearch] = useState('');
   const [toCancel, setToCancel] = useState(null);
+  // Cancelling is for the super admin login only (the proxy refuses it for store logins too).
+  const isSuperAdmin = useSelector(selectIsSuperAdmin);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState(() => isoDay(new Date()));
 
@@ -263,7 +266,7 @@ function ReservationsScreen() {
       ) : (
         <div className="grid grid-cols-1 items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
           {rows.map((r) => (
-            <ReserveCard key={r.transaction_id} r={r} highlight={r.transaction_id === createdId} onCancel={setToCancel} />
+            <ReserveCard key={r.transaction_id} r={r} highlight={r.transaction_id === createdId} onCancel={isSuperAdmin ? setToCancel : undefined} />
           ))}
         </div>
       )}

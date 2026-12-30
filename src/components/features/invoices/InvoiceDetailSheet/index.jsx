@@ -17,6 +17,7 @@ import { validatePayments } from '@/lib/checkout/paymentModeRules';
 import { useOrderHeaderConfig } from '@/hooks/checkout/useOrderHeaderConfig';
 import { useInvoiceDetail } from '@/hooks/checkout/useInvoiceDetail';
 import { selectActiveStoreId } from '@/store/slices/storeSlice';
+import { selectIsSuperAdmin } from '@/store/slices/authSlice';
 import APP_CONFIG from '@/constants/appConfig';
 import { formatAmountOrNull as formatCurrency } from '@/lib/priceUtils';
 import { formatDateNumeric } from '@/lib/dateUtils';
@@ -283,6 +284,8 @@ export default function InvoiceDetailSheet({ invoice, isOpen, onClose }) {
   const [showCollectPayment, setShowCollectPayment] = useState(false);
 
   const cancelInvoiceMutation = useCancelInvoice();
+  // Cancelling is for the super admin login only (the proxy refuses it for store logins too).
+  const isSuperAdmin = useSelector(selectIsSuperAdmin);
 
   const handleClose = () => {
     setShowCancelConfirm(false);
@@ -291,7 +294,7 @@ export default function InvoiceDetailSheet({ invoice, isOpen, onClose }) {
   };
 
   const hasBalance = !!(raw && (raw.balance_amount ?? 0) > 0 && raw.transaction_id);
-  const isCancellable = SHOW_CANCEL_INVOICE && !!(raw && raw.transaction_id);
+  const isCancellable = SHOW_CANCEL_INVOICE && isSuperAdmin && !!(raw && raw.transaction_id);
 
   const handleConfirmCancel = async () => {
     if (!raw?.transaction_id) return;

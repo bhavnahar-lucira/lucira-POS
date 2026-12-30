@@ -1,7 +1,9 @@
 'use client';
 
 import { useState } from 'react';
-import { AlertTriangle, Ban, PackageCheck } from 'lucide-react';
+import { useSelector } from 'react-redux';
+import { useQuery } from '@tanstack/react-query';
+import { AlertTriangle, Ban, Loader2, PackageCheck, ReceiptText, Wallet } from 'lucide-react';
 
 import BottomSheet from '@/components/shared/BottomSheet';
 import { sumRealGst } from '@/lib/gst';
@@ -9,6 +11,7 @@ import InvoiceReportButton from '@/components/features/checkout/InvoiceReportBut
 import FulfillOrderAction from '@/components/features/orders/FulfillOrderAction';
 import { Button } from '@/components/ui/button';
 import { useCancelOrder } from '@/hooks/orders/useCancelOrder';
+import { getOrderUnusedAdvance, ORDER_ADVANCE_CANCEL_CHOICE } from '@/services/orderService';
 import { useOrderDetail } from '@/hooks/checkout/useOrderDetail';
 import { useInvoiceDetail } from '@/hooks/checkout/useInvoiceDetail';
 import APP_CONFIG from '@/constants/appConfig';
@@ -17,6 +20,7 @@ import { formatDateNumeric } from '@/lib/dateUtils';
 import { resolveImageSrc } from '@/lib/resolveImageSrc';
 import PhoneLink from '@/components/shared/PhoneLink';
 import WorkflowStatusSection from '@/components/features/workflow/WorkflowStatusSection';
+import { selectIsSuperAdmin } from '@/store/slices/authSlice';
 
 function Row({ label, value, bold, border }) {
   if (value === null || value === undefined || value === '') return null;
@@ -142,25 +146,93 @@ function OrderContent({ raw, status }) {
   );
 }
 
-function CancelConfirmBanner({ onConfirm, onDismiss, isPending }) {
+// Before cancelling, OrnaVerse asks how much paid advance the order still holds. If any, the user picks what
+// happens to it (the same two choices as OrnaVerse's "Unused Order Advance" dialog) — the cancel fails without one.
+function CancelConfirmBanner({ transactionId, onConfirm, onDismiss, isPending }) {
+  const { data: unusedAdvance, isLoading, isError, refetch } = useQuery({
+    queryKey: ['order-unused-advance', transactionId],
+    queryFn: () => getOrderUnusedAdvance(transactionId),
+    enabled: !!transactionId,
+    staleTime: 0,
+    gcTime: 0,
+  });
+  const hasAdvance = (unusedAdvance ?? 0) > 0;
+
   return (
     <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 flex flex-col gap-3">
       <div className="flex items-start gap-2.5">
-        <AlertTriangle size={16} className="shrink-0 text-destructive mt-0.5" />
+        <AlertTriangle size={16} className="shrink-0 text-destructive mt-0.5" aria-hidden="true" />
         <p className="text-sm text-destructive font-medium">
           Cancel this order? This cannot be undone.
         </p>
       </div>
+
+      {isLoading && (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Checking the advance paid on this order…
+        </p>
+      )}
+
+      {isError && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-destructive">
+          <span>Couldn’t check the advance paid on this order.</span>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>Try again</Button>
+        </div>
+      )}
+
+      {!isLoading && !isError && hasAdvance && (
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background/70 px-3 py-2">
+            <span className="flex items-center gap-2 text-sm font-medium text-foreground">
+              <Wallet size={15} aria-hidden="true" /> Unused advance
+            </span>
+            <span className="text-sm font-semibold tabular-nums text-foreground">{formatCurrency(unusedAdvance)}</span>
+          </div>
+          <p className="text-xs text-muted-foreground">Choose what happens to this advance:</p>
+          <button
+            type="button"
+            disabled={isPending}
+            onClick={() => onConfirm(ORDER_ADVANCE_CANCEL_CHOICE.POS_RECEIPT)}
+            className="flex min-h-11 items-start gap-2.5 rounded-lg border border-border bg-background px-3 py-2 text-left transition-colors hover:border-destructive/40 hover:bg-destructive/5 disabled:opacity-60"
+          >
+            <ReceiptText size={16} className="mt-0.5 shrink-0 text-foreground" aria-hidden="true" />
+            <span>
+              <span className="block text-sm font-semibold text-foreground">POS Receipt</span>
+              <span className="block text-xs text-muted-foreground">Creates a posted advance receipt the customer can use on any bill.</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            disabled={isPending}
+            onClick={() => onConfirm(ORDER_ADVANCE_CANCEL_CHOICE.REFUND_CREDIT)}
+            className="flex min-h-11 items-start gap-2.5 rounded-lg border border-border bg-background px-3 py-2 text-left transition-colors hover:border-destructive/40 hover:bg-destructive/5 disabled:opacity-60"
+          >
+            <Wallet size={16} className="mt-0.5 shrink-0 text-foreground" aria-hidden="true" />
+            <span>
+              <span className="block text-sm font-semibold text-foreground">Refund Credit</span>
+              <span className="block text-xs text-muted-foreground">Moves the advance to the customer’s wallet credit — usable for a refund only.</span>
+            </span>
+          </button>
+          {isPending && (
+            <p className="flex items-center gap-2 text-xs text-muted-foreground">
+              <Loader2 size={14} className="animate-spin" aria-hidden="true" /> Cancelling…
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="flex gap-2">
-        <Button
-          variant="destructive"
-          size="sm"
-          className="flex-1"
-          disabled={isPending}
-          onClick={onConfirm}
-        >
-          {isPending ? 'Cancelling…' : 'Yes, Cancel Order'}
-        </Button>
+        {!isLoading && !isError && !hasAdvance && (
+          <Button
+            variant="destructive"
+            size="sm"
+            className="flex-1"
+            disabled={isPending}
+            onClick={() => onConfirm()}
+          >
+            {isPending ? 'Cancelling…' : 'Yes, Cancel Order'}
+          </Button>
+        )}
         <Button
           variant="outline"
           size="sm"
@@ -196,15 +268,18 @@ export default function OrderDetailSheet({ order, isOpen, onClose, readyLines = 
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
 
   const cancelOrderMutation = useCancelOrder();
+  // Cancelling is for the super admin login only; store logins never see it (the proxy refuses it too).
+  const isSuperAdmin = useSelector(selectIsSuperAdmin);
 
   const handleClose = () => {
     setShowCancelConfirm(false);
     onClose();
   };
 
-  // Only show cancel for orders with an outstanding balance, and only for
-  // the 'order' document type — this sheet also renders Invoice-origin rows
-  // (see useAllOrders), which must not be cancelled via the Order endpoint.
+  // Only for the 'order' document type — this sheet also renders Invoice-origin rows (see useAllOrders), which
+  // must not be cancelled via the Order endpoint. No balance condition: OrnaVerse lets a fully paid order be
+  // cancelled too (its only gate is the POS:Order:Cancel permission), and a paid-in-full made-to-order booking
+  // could otherwise never be cancelled from the POS (HO-RPO-12-26-00023, 2026-12-30).
   //
   // Also requires order.status !== 'cancelled' — reported directly
   // (2026-10-05): OrnaVerse doesn't zero out balance_amount on cancel, so
@@ -214,8 +289,7 @@ export default function OrderDetailSheet({ order, isOpen, onClose, readyLines = 
   const isInvoiced = order?.status === 'invoiced';
   const isPartInvoiced = order?.status === 'part_invoiced';
   const isCancellable = !!(
-    raw && order?.documentType !== 'invoice' && !isCancelled && !isInvoiced && !isPartInvoiced &&
-    (raw.balance_amount ?? 0) > 0 && raw.transaction_id
+    isSuperAdmin && raw && order?.documentType !== 'invoice' && !isCancelled && !isInvoiced && !isPartInvoiced && raw.transaction_id
   );
 
   // Fulfillment doesn't require an outstanding balance (an order can be
@@ -225,9 +299,13 @@ export default function OrderDetailSheet({ order, isOpen, onClose, readyLines = 
   // from Order", same root cause (no status check).
   const isFulfillable = !!(raw && order?.documentType !== 'invoice' && !isCancelled && !isInvoiced && raw.transaction_id);
 
-  const handleConfirmCancel = async () => {
+  const handleConfirmCancel = async (advanceChoice) => {
     if (!raw?.transaction_id) return;
-    await cancelOrderMutation.mutateAsync(raw.transaction_id);
+    try {
+      await cancelOrderMutation.mutateAsync({ transactionId: raw.transaction_id, advanceChoice });
+    } catch {
+      return; // the hook already shows OrnaVerse's reason; keep the sheet open so it can be retried
+    }
     setShowCancelConfirm(false);
     handleClose();
   };
@@ -289,6 +367,7 @@ export default function OrderDetailSheet({ order, isOpen, onClose, readyLines = 
 
           {isCancellable && showCancelConfirm && (
             <CancelConfirmBanner
+              transactionId={raw.transaction_id}
               onConfirm={handleConfirmCancel}
               onDismiss={() => setShowCancelConfirm(false)}
               isPending={cancelOrderMutation.isPending}

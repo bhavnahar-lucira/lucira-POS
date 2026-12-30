@@ -22,15 +22,21 @@ export async function getPaymentModes() {
 }
 
 /**
- * Payment modes available specifically for refund transactions.
- * Subset of getPaymentModes() — use this on the refund screen.
- * @returns {Promise<object>} Entities[] of PaymentReceiptModeRow
+ * Payment modes a refund can be paid out by. OrnaVerse's Refund form (Form.POS.RefundDetails, read live
+ * 2026-12-30) looks them up from PaymentReceiptMode/List with mode_sub_type = 1 and only_for_pos = false —
+ * the old PaymentModesForRefund endpoint no longer exists (404 since 2026-12-28).
+ * Live that is BANKTRANSFER, Cash, Cash On Delivery, Credit Card, Debit Card, NEFT, Old Gold, UPI.
+ * @returns {Promise<object>} { Entities[] } of PaymentReceiptModeRow
  */
 export async function getPaymentModesForRefund() {
-  const response = await axiosInstance.post(API.SETTINGS.GET_PAYMENT_MODES_REFUND, {
+  const response = await axiosInstance.post(API.SETTINGS.GET_PAYMENT_MODES, {
     Take: 0,
   });
-  return response.data;
+  const entities = response.data?.Entities ?? [];
+  return {
+    ...response.data,
+    Entities: entities.filter((m) => m.mode_sub_type === 1 && m.only_for_pos === false),
+  };
 }
 
 /**

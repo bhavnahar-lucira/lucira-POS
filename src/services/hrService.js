@@ -3,22 +3,19 @@
 
 import axiosInstance from '@/lib/axios/axiosInstance';
 import API from '@/constants/apiEndpoints';
-import APP_CONFIG from '@/constants/appConfig';
+import { storeJcListRequest, uniqueJcs } from '@/lib/storeJcs';
 
 /**
- * All employees at a given store — used to populate the "Sales Person"
- * picker on scheme enrollment. Filtered by company_id, not by the logged-in
- * user's user_id.
- *
- * Uses an explicit Take (not 0) — Take:0 on Serenity list endpoints returns
- * zero records, not all.
+ * The jewelry consultants (JCs) of a store, exactly as OrnaVerse's own POS lists them
+ * (its listPosCompanySalesExecutives): the employee ↔ store links with the sales-executive
+ * role that are not disabled. Removing a JC from a store in OrnaVerse (or linking one from
+ * another store) shows here on the next fetch — HR/Employee/List kept every employee whose
+ * home store this is, removed or not, and missed JCs linked in from another store.
  * @param {number} companyId
- * @returns {Promise<object>} { Entities: EmployeeRow[] }
+ * @returns {Promise<{ Entities: { employee_id: number, employee_name: string, employee_code: string }[] }>}
  */
 export async function getEmployeesByCompany(companyId) {
-  const response = await axiosInstance.post(API.HR.EMPLOYEE_LIST, {
-    Take: APP_CONFIG.PAGINATION.EMPLOYEES_ALL_TAKE,
-    company_id: companyId,
-  });
-  return response.data;
+  const response = await axiosInstance.post(API.HR.EMPLOYEE_COMPANY_LIST, storeJcListRequest(companyId));
+  return { Entities: uniqueJcs(response.data?.Entities) };
 }
+

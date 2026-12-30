@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSelector } from 'react-redux';
 import { toast } from 'sonner';
 import {
   Truck, PackageCheck, Boxes, Plus, X, ChevronRight, RefreshCw, Trash2, Check, Search, ShieldCheck, ClipboardCheck,
@@ -31,6 +32,7 @@ import {
   priceAllocatedStock, allocationTotals, createStockAllocation,
 } from '@/services/stockAllocationService';
 import APP_CONFIG from '@/constants/appConfig';
+import { selectIsSuperAdmin } from '@/store/slices/authSlice';
 import { formatDatePadded } from '@/lib/dateUtils';
 import { formatAmountOrDash } from '@/lib/priceUtils';
 import { resolveImageSrc } from '@/lib/resolveImageSrc';
@@ -658,6 +660,8 @@ function BranchOutDetail({ id, onClose }) {
   const receipt = linked.data;
   const postDoc = usePostBranchOut();
   const cancelDoc = useCancelBranchOut();
+  // Cancelling is for the super admin login only (the proxy refuses it for store logins too).
+  const isSuperAdmin = useSelector(selectIsSuperAdmin);
   const [confirm, setConfirm] = useState(null);
   const outEvents = useTransferEvents('branch_out', [id]);
   const inEvents = useTransferEvents('branch_in', [receipt?.transaction_id]);
@@ -731,7 +735,7 @@ function BranchOutDetail({ id, onClose }) {
                     {requestApproval.isPending ? 'Sending…' : approval?.status === 'rejected' ? 'Send to HO for approval again' : 'Send to HO for approval'}
                   </Button>
                 )}
-                {entity.document_status !== 2 && !receipt?.authorize && !linked.isLoading && (
+                {isSuperAdmin && entity.document_status !== 2 && !receipt?.authorize && !linked.isLoading && (
                   <Button variant="outline" disabled={cancelDoc.isPending} onClick={() => setConfirm(true)}>Cancel transfer</Button>
                 )}
               </div>
@@ -1312,6 +1316,8 @@ function AllocationDetail({ id, onClose }) {
   const { canEdit, canPost } = useAllocationPermissions();
   const postDoc = usePostAllocation();
   const cancelDoc = useCancelAllocation();
+  // Cancelling is for the super admin login only (the proxy refuses it for store logins too).
+  const isSuperAdmin = useSelector(selectIsSuperAdmin);
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const events = useTransferEvents('allocation', [id]);
@@ -1352,7 +1358,7 @@ function AllocationDetail({ id, onClose }) {
                     {postDoc.isPending ? 'Posting…' : 'Post allocation'}
                   </Button>
                 )}
-                {(status === 0 || status === 1) && canPost && (
+                {(status === 0 || status === 1) && canPost && isSuperAdmin && (
                   <Button variant="outline" className="text-destructive hover:text-destructive" disabled={cancelDoc.isPending} onClick={() => setConfirm(true)}>Cancel allocation</Button>
                 )}
               </div>

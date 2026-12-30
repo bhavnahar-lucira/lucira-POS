@@ -114,6 +114,13 @@ function CheckoutScreen() {
     : null;
   const [isBackConfirmOpen, setIsBackConfirmOpen] = useState(false);
   const [isPaymentConfirmOpen, setIsPaymentConfirmOpen] = useState(false);
+  // OrnaVerse's "eligible for Gold Rate Lock" question, asked while an order is being saved (useCreateOrder).
+  const [goldLockPrompt, setGoldLockPrompt] = useState(null);
+  const askGoldLock = () => new Promise((resolve) => setGoldLockPrompt({ resolve }));
+  const answerGoldLock = (lock) => {
+    goldLockPrompt?.resolve(lock);
+    setGoldLockPrompt(null);
+  };
 
   const displayRows = useMemo(
     () => buildCartDisplayRows(items, { invoice, order }),
@@ -249,6 +256,7 @@ function CheckoutScreen() {
             pricedLineItems: order.lineItems, promotionDetails: order.promotionDetails,
             panNumber, specialInstructions,
             deliveryDate: changedDeliveryDate,
+            confirmGoldLock: askGoldLock,
           });
 
       dispatch(setCheckoutInProgress(false));
@@ -493,6 +501,21 @@ function CheckoutScreen() {
       confirmVariant="default"
       onConfirm={handlePaymentConfirmed}
       onCancel={noTerminalPayment ? undefined : handlePaymentDeclined}
+    />
+
+    {/* Same question, same answers as OrnaVerse's counter. Closing it any other way is ignored: the order is
+        mid-save, so staff must pick one. */}
+    <ConfirmDialog
+      isOpen={!!goldLockPrompt}
+      onOpenChange={() => {}}
+      title="Gold Rate Lock"
+      description="This Order is eligible for Gold Rate Lock. Do you want to proceed? Yes locks today's gold rate for this order, so it is billed at this rate when the piece is ready. No books it unlocked, billed at the gold rate on the billing day."
+      confirmLabel="Yes, lock gold rate"
+      cancelLabel="No"
+      confirmVariant="default"
+      showCloseButton={false}
+      onConfirm={() => answerGoldLock(true)}
+      onCancel={() => answerGoldLock(false)}
     />
     </>
   );

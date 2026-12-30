@@ -1,9 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { Loader2, CheckCircle2 } from 'lucide-react';
+import { Loader2, CheckCircle2, FileText, Receipt } from 'lucide-react';
 import { toast } from 'sonner';
-import { Switch } from '@/components/ui/switch';
 import { Input } from '@/components/ui/input';
 import { usePaymentModes } from '@/hooks/checkout/usePaymentModes';
 import { useBankPosAccounts } from '@/hooks/checkout/useBankPosAccounts';
@@ -39,36 +38,75 @@ const TICKET_ADVANCE_BUCKETS = [
   { bucket: 'other',      modeCode: 'Other',      label: 'Other Credit' },
 ];
 
-function HelperBalanceRow({ label, amount, modeCode, rows, isApplied, onToggle, isLoading }) {
-  if (isLoading) return null;
-  if (!amount || amount <= 0) return null;
+const inr = (n) => `${APP_CONFIG.CURRENCY.INR_SYMBOL}${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-  const handleToggle = () => onToggle({ modeCode, label, amount, rows });
+/** The payment entry key a credit document is applied under — shared with handleHelperToggle's entries. */
+const creditKey = (modeCode, row) => row.receipt_id ?? `${modeCode}-${row.transaction_id}`;
+
+function creditDate(row) {
+  const d = row.document_date ? new Date(row.document_date) : null;
+  return d && !Number.isNaN(d.getTime())
+    ? d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
+    : null;
+}
+
+/**
+ * Every credit the customer holds, one row per document — as OrnaVerse's counter lists them ("Choose credits"):
+ * document no., what it is and its balance; tap one to apply it, tap again to take it off.
+ */
+function CreditsCard({ credits, appliedAmounts, onToggle, total }) {
+  const available = credits.reduce((sum, c) => sum + (Number(c.row.balance_amount) || 0), 0);
+  const applying = credits.reduce((sum, c) => sum + (appliedAmounts.get(creditKey(c.modeCode, c.row)) ?? 0), 0);
   return (
-    <div
-      role="switch"
-      aria-checked={isApplied}
-      tabIndex={0}
-      onClick={handleToggle}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          handleToggle();
-        }
-      }}
-      className={`
-        flex w-full cursor-pointer items-center justify-between rounded-lg border px-3 py-2.5 text-left
-        transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring
-        ${isApplied ? 'border-primary/40 bg-primary/5' : 'border-border bg-muted'}
-      `}
-    >
-      <div>
-        <p className="text-xs font-medium text-foreground/80">{label}</p>
-        <p className="text-sm font-semibold text-primary mt-0.5">
-          {APP_CONFIG.CURRENCY.INR_SYMBOL}{Number(amount).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-        </p>
+    <div className="overflow-hidden rounded-xl border border-border bg-card">
+      <div className="flex items-start gap-2.5 border-b border-border bg-muted/60 px-3.5 py-3">
+        <Receipt size={16} className="mt-0.5 shrink-0 text-primary" aria-hidden="true" />
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-foreground">Choose credits</p>
+          <p className="text-xs text-muted-foreground">
+            {inr(available)} available · up to {inr(Math.min(available, total))} toward this bill
+          </p>
+        </div>
       </div>
-      <Switch checked={isApplied} className="pointer-events-none" tabIndex={-1} aria-hidden="true" />
+      <ul className="flex flex-col gap-2 p-2.5">
+        {credits.map(({ modeCode, label, row }) => {
+          const key = creditKey(modeCode, row);
+          const applied = appliedAmounts.get(key);
+          const isApplied = applied != null;
+          const date = creditDate(row);
+          return (
+            <li key={`${modeCode}-${key}`}>
+              <button
+                type="button"
+                aria-pressed={isApplied}
+                onClick={() => onToggle({ modeCode, label, row })}
+                className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors
+                  focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring
+                  ${isApplied ? 'border-primary/40 bg-primary/5' : 'border-border bg-card hover:bg-muted/60'}`}
+              >
+                <span className={`flex size-8 shrink-0 items-center justify-center rounded-md ${isApplied ? 'bg-primary/15 text-primary' : 'bg-muted text-muted-foreground'}`}>
+                  {isApplied ? <CheckCircle2 size={15} aria-hidden="true" /> : <FileText size={15} aria-hidden="true" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold text-foreground">{row.document_no || label}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {[row.document_name || label, date].filter(Boolean).join(' · ')} · Balance {inr(row.balance_amount)}
+                  </span>
+                </span>
+                <span className={`shrink-0 rounded-md px-2 py-1 text-xs font-semibold tabular-nums ${isApplied ? 'bg-primary text-primary-foreground' : 'bg-status-in-stock/10 text-status-in-stock'}`}>
+                  {isApplied ? `−${inr(applied)}` : inr(row.balance_amount)}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border px-3.5 py-2.5 text-xs text-muted-foreground">
+        <span>Tap a credit to apply</span>
+        <span>
+          Applying <span className="font-semibold text-primary">{inr(applying)}</span> of {inr(total)}
+        </span>
+      </div>
     </div>
   );
 }
@@ -154,9 +192,6 @@ export default function CheckoutPaymentSection({
   const isCashBlocked  = !helpers.dailyCash?.isLoading && cashHeadroom <= 0;
 
   const selectedModeIds = payments.filter((p) => p.modeId).map((p) => p.modeId);
-  const appliedHelperCategories = [...new Set(
-    payments.filter((p) => p.isHelper).map((p) => p.helperCategory)
-  )];
   const requiresBank = paymentRequiresBank;
 
   const handleModeToggle = (modeId) => {
@@ -236,7 +271,7 @@ export default function CheckoutPaymentSection({
       const applyAmount = Math.min(amount, remaining);
       const allocations = allocateCreditRows(rows, applyAmount);
       const entries = allocations.map(({ row, amount: rowAmount }) => ({
-        key:            row.receipt_id ?? `${modeCode}-${row.transaction_id}`,
+        key:            creditKey(modeCode, row),
         modeId:         null,
         modeCode:       row.mode_code,
         modeName:       `${label} (${row.document_no})`,
@@ -246,6 +281,30 @@ export default function CheckoutPaymentSection({
         creditRef:      row,
       }));
       return [...prev, ...entries];
+    });
+  };
+
+  // One credit document on or off (the "Choose credits" list); same entry shape as handleHelperToggle.
+  const handleCreditToggle = ({ modeCode, label, row }) => {
+    const key = creditKey(modeCode, row);
+    setPayments((prev) => {
+      if (prev.some((p) => p.isHelper && p.key === key)) return prev.filter((p) => !(p.isHelper && p.key === key));
+      const paid = prev.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+      const applyAmount = Math.min(Number(row.balance_amount) || 0, Math.max(0, total - paid));
+      if (applyAmount <= 0) {
+        toast.info('The bill is already covered — take another payment off first.');
+        return prev;
+      }
+      return [...prev, {
+        key,
+        modeId:         null,
+        modeCode:       row.mode_code,
+        modeName:       `${label} (${row.document_no})`,
+        amount:         String(applyAmount),
+        isHelper:       true,
+        helperCategory: modeCode,
+        creditRef:      row,
+      }];
     });
   };
 
@@ -399,7 +458,14 @@ export default function CheckoutPaymentSection({
     { label: 'Other Credit',    code: 'Other',       data: helpers.other,      loading: helpers.other?.isLoading },
   ]; // each `data.rows` is the underlying POSReceiptsSelect rows for that bucket — see useInvoiceHelpers.js
 
-  const hasVisibleHelpers = !hideHelpers && customerId && helperItems.some((h) => h.data?.amount > 0);
+  const hasVisibleHelpers = !hideHelpers && customerId && helperItems.some((h) => !h.loading && h.data?.amount > 0);
+  // Every credit document, one row each (the order's own advance first), for the "Choose credits" list.
+  const creditDocs = helperItems
+    .filter((h) => !h.loading)
+    .flatMap((h) => (h.data?.rows ?? [])
+      .filter((row) => (Number(row.balance_amount) || 0) > 0)
+      .map((row) => ({ modeCode: h.code, label: h.label, row })));
+  const appliedCreditAmounts = new Map(payments.filter((p) => p.isHelper).map((p) => [p.key, Number(p.amount) || 0]));
   const availableModes = customModes
     ? customModes
     : (hideHelpers
@@ -419,20 +485,11 @@ export default function CheckoutPaymentSection({
             </div>
           )}
           {!helpers.isLoading && hasVisibleHelpers && (
-            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Available Balances</p>
+            <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide">Credits</p>
           )}
-          {helperItems.map((h) => (
-            <HelperBalanceRow
-              key={h.code}
-              label={h.label}
-              amount={h.data?.amount}
-              modeCode={h.code}
-              rows={h.data?.rows}
-              isApplied={appliedHelperCategories.includes(h.code)}
-              onToggle={handleHelperToggle}
-              isLoading={h.loading}
-            />
-          ))}
+          {!helpers.isLoading && hasVisibleHelpers && (
+            <CreditsCard credits={creditDocs} appliedAmounts={appliedCreditAmounts} onToggle={handleCreditToggle} total={total} />
+          )}
           {balancesApplied > 0 && (
             <p className="text-xs text-primary font-medium">
               {APP_CONFIG.CURRENCY.INR_SYMBOL}{balancesApplied.toLocaleString('en-IN', { maximumFractionDigits: 2 })} applied to this order

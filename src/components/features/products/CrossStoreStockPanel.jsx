@@ -78,6 +78,24 @@ function StoreStockAge({ itemId, companyId }) {
 }
 
 /**
+ * Where a store's pieces sit, as OrnaVerse's own Stock tab lists them (Finish Goods, Reserved Against Order, …).
+ * A location that holds pieces for an order is tinted, since those pieces can't be sold to a walk-in.
+ */
+function LocationSplit({ locations }) {
+  const entries = Object.entries(locations ?? {}).filter(([, n]) => n > 0);
+  if (!entries.length) return null;
+  return (
+    <span className="flex flex-wrap gap-x-2 gap-y-0.5 text-[11px] leading-tight text-muted-foreground">
+      {entries.map(([name, n]) => (
+        <span key={name} className={/reserv|order|hold/i.test(name) ? 'font-medium text-[#6F4A1B]' : undefined}>
+          {name} · {n}
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/**
  * @param {{
  *   storeStocks: { company_id: number, companyname: string, pieces: number }[],
  *   isLoading:   boolean,
@@ -150,12 +168,12 @@ export default function CrossStoreStockPanel({
                 disabled={!tappable}
                 onClick={() => setSelectedStore(store)}
                 className={`
-                  flex items-center justify-between gap-3 px-4 py-3 text-left w-full
+                  flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 text-left w-full
                   ${isActive ? 'bg-accent/5' : 'bg-card'}
                   ${tappable ? 'hover:bg-muted/60 cursor-pointer' : 'cursor-default'}
                 `}
               >
-                <div className="flex min-w-0 items-center gap-2.5">
+                <div className="flex min-w-0 flex-1 basis-48 items-center gap-2.5">
                   <span
                     className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
                       isActive ? 'bg-accent/15 text-accent' : 'bg-muted text-muted-foreground'
@@ -163,18 +181,21 @@ export default function CrossStoreStockPanel({
                   >
                     <Store size={13} aria-hidden="true" />
                   </span>
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-sm font-medium text-foreground">
-                      {store.companyname}
-                    </span>
-                    {isActive && (
-                      <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-                        Current
+                  <div className="flex min-w-0 flex-col">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="truncate text-sm font-medium text-foreground">
+                        {store.companyname}
                       </span>
-                    )}
+                      {isActive && (
+                        <span className="shrink-0 rounded-full bg-accent px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                          Current
+                        </span>
+                      )}
+                    </div>
+                    <LocationSplit locations={store.locations} />
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5">
+                <div className="ml-auto flex shrink-0 items-center gap-1.5">
                   {itemId && parseFloat(store.pieces) > 0 && <StoreStockAge itemId={itemId} companyId={store.company_id} />}
                   <StockQty qty={store.pieces} sellable={isActive ? currentStoreSellable : null} />
                   {tappable && <ChevronRight size={14} className="text-muted-foreground" aria-hidden="true" />}
