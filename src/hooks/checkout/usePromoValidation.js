@@ -16,9 +16,10 @@ import TOAST from '@/constants/toastMessages';
 import APP_CONFIG from '@/constants/appConfig';
 
 /**
- * @param {{ invoice: {lineItems}|null, order: {lineItems}|null }} split —
+ * @param {{ invoice: {lineItems}|null, order: {lineItems}|null, isPricing?: boolean }} split —
+ *   isPricing: the cart is re-pricing and invoice/order still show the previous prices, so a code is not checked yet.
  */
-export function usePromoValidation({ invoice, order }) {
+export function usePromoValidation({ invoice, order, isPricing = false }) {
   const { applyPromo, items } = useCart();
   const sessionCtx = useSessionTrackingContext();
   const activeStoreId = useSelector(selectActiveStoreId);
@@ -51,7 +52,7 @@ export function usePromoValidation({ invoice, order }) {
       // for a code_required:true one). Typed manually here, it isn't a valid
       // promo code for this entry point, so this reports it the same way.
       if (manualEntry && !promotion.code_required) return { status: 'invalid' };
-      if (!invoice?.lineItems?.length && !order?.lineItems?.length) {
+      if (isPricing || (!invoice?.lineItems?.length && !order?.lineItems?.length)) {
         return { status: 'not_ready', promotion };
       }
 

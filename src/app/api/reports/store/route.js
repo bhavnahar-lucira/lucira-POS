@@ -1,6 +1,6 @@
 import { getSessionFromRequest } from '@/lib/ornaverse/session';
 import {
-  DATE_RE, isValidCompanyIds, getAuthorizedStores, postUpstream, toRfc1123, cachedReport,
+  DATE_RE, isValidCompanyIds, getAuthorizedStores, getUserStoresCached, postUpstream, toRfc1123, cachedReport,
 } from '@/lib/reports/serverAccess';
 
 export const maxDuration = 60;
@@ -41,7 +41,179 @@ const perStore = (companyIds, fetchStore) => mapWithConcurrency(companyIds, asyn
   (await fetchStore(companyId)).map((row) => ({ ...row, company_id: companyId }))
 )).then((parts) => parts.flat());
 
+// OrnaVerse "Net Sales" (Reports → POS) pays each bill in these columns; labels as OrnaVerse shows them.
+const NET_SALES_MODES = [
+  ['cash', 'Cash'], ['card', 'Card'], ['upi', 'UPI'], ['rtgs', 'RTGS'], ['neft', 'NEFT'], ['cheque', 'Cheque'],
+  ['gift', 'Gift card'], ['old_gold', 'Old gold'], ['advance', 'Advance'], ['sales_return', 'Sales return'],
+  ['exchange', 'Exchange'], ['loyalty_points', 'Loyalty points'], ['scheme', 'Scheme'],
+];
+const inr = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+const round2 = (v) => Math.round(v * 100) / 100;
+const rupees = (v) => `₹${inr.format(v)}`;
+const INVOICE_DOC = 54;
+// Payments whose reference number is worth reading off the bill: card swipes (slip no.), EMI and Razorpay (payment id).
+const REF_MODES = /^(credit card|debit card|emi|razorpay)$/i;
+// Reference numbers are read for ranges up to a month.
+const REF_MAX_DAYS = 31;
+// Bills per receipts call when reading reference numbers.
+const REF_CHUNK = 200;
+
+// OrnaVerse answers these calls in well under a second, so the first try gives up after 6 s (a stalled connection
+// otherwise waits ~10 s before failing) and is retried once with the usual 25 s. An HTTP error is not retried.
+const FIRST_TRY_MS = 6_000;
+const postWithRetry = (session, path, body) => postUpstream(session, path, body, { timeoutMs: FIRST_TRY_MS })
+  .catch((err) => (err.status ? Promise.reject(err) : postUpstream(session, path, body)));
+
+/** Net Sales rows for the chosen stores. One store: OrnaVerse's company_id filter. Several: one call for every store
+ *  (company_id left out), each bill matched to its store by the invoice prefix (PN1-LJ-… → PN1), which is the
+ *  store's company_code; bills of stores not chosen are dropped. */
+async function netSalesRows(session, companyIds, fromDate, toDate) {
+  if (companyIds.length === 1) {
+    const data = await postWithRetry(session, 'Services/POS/NetSalesReport/List', { company_id: companyIds[0], from_date: fromDate, to_date: toDate });
+    return entities(data).map((r) => ({ ...r, company_id: companyIds[0] }));
+  }
+  const [data, stores] = await Promise.all([
+    postWithRetry(session, 'Services/POS/NetSalesReport/List', { from_date: fromDate, to_date: toDate }),
+    getUserStoresCached(session),
+  ]);
+  const chosen = new Set(companyIds);
+  const idByCode = new Map(stores.filter((s) => chosen.has(s.company_id)).map((s) => [String(s.company_code).toUpperCase(), s.company_id]));
+  return entities(data).flatMap((r) => {
+    const companyId = idByCode.get(String(r.document_no ?? '').split('-')[0].toUpperCase());
+    return companyId == null ? [] : [{ ...r, company_id: companyId }];
+  });
+}
+
+/** The bill's own payment lines (OrnaVerse "Receipts (Detailed)"), by invoice number. Throws if they can't be
+ *  read, so the report fails (and is not cached) rather than quietly showing less. */
+async function invoicePaymentLines(session, companyIds, fromDate, toDate) {
+  const data = await postWithRetry(session, 'Services/Reports/POSReceiptsDetailedReport/List', {
+    Take: 0, document_status: POSTED, company_ids: companyIds, from_date: fromDate, to_date: toDate,
+  });
+  const byBill = new Map();
+  for (const l of entities(data)) {
+    if (l.document_id != null && l.document_id !== INVOICE_DOC) continue;
+    const list = byBill.get(l.document_no) ?? [];
+    list.push({ mode: l.mode_name || l.mode_code || 'Other', bank: l.bank_pos || null, amount: num(l.amount), transaction_id: l.transaction_id ?? null });
+    byBill.set(l.document_no, list);
+  }
+  return byBill;
+}
+
+/** Reference numbers typed on the bill's card / EMI / Razorpay payments, per bill: the bill's receipt lines
+ *  (POS/InvoiceReceipt/List — the same lines POS/Invoice/Retrieve shows as receipt_details), up to REF_CHUNK bills
+ *  per call. Throws if they can't be read, so the report fails (and is not cached) rather than showing some
+ *  references missing. */
+async function invoiceReferences(session, transactionIds) {
+  const chunks = [];
+  for (let i = 0; i < transactionIds.length; i += REF_CHUNK) chunks.push(transactionIds.slice(i, i + REF_CHUNK));
+  const parts = await mapWithConcurrency(chunks, async (ids) => entities(await postWithRetry(session, 'Services/POS/InvoiceReceipt/List', {
+    Take: 0, Criteria: [['transaction_id'], 'in', [ids]],
+  })), 2);
+  const byId = new Map(transactionIds.map((id) => [id, []]));
+  const seen = new Set();
+  for (const r of parts.flat()) {
+    if (!byId.has(r.transaction_id) || !REF_MODES.test(r.mode_name ?? '')) continue;
+    if (r.receipt_id != null) {
+      if (seen.has(r.receipt_id)) continue;
+      seen.add(r.receipt_id);
+    }
+    byId.get(r.transaction_id).push({
+      mode: r.mode_name, bank: r.code || null, amount: num(r.amount), ref: String(r.ref_no ?? '').trim() || null,
+    });
+  }
+  return byId;
+}
+
+const modeLabel = (mode, bank) => (bank ? `${mode} (${bank})` : mode);
+
+/** "Credit Card (HDFC) ₹18,623 + Advance ₹30,000": the bill's own payments (same mode and machine added up),
+ *  then what came from an earlier advance, then anything left unpaid. */
+function describePayments(lines, advance, balance) {
+  const merged = new Map();
+  for (const l of lines) {
+    const key = modeLabel(l.mode, l.bank);
+    merged.set(key, (merged.get(key) ?? 0) + l.amount);
+  }
+  return [
+    ...[...merged].filter(([, amount]) => Math.abs(amount) >= 0.005).map(([label, amount]) => `${label} ${rupees(amount)}`),
+    ...(advance >= 1 ? [`Advance ${rupees(advance)}`] : Math.abs(advance) >= 1 ? [`Other ${rupees(advance)}`] : []),
+    ...(balance >= 1 ? [`Unpaid ${rupees(balance)}`] : []),
+  ].join(' + ');
+}
+
+// Reports only admin (super admin) logins may run — kept in step with `adminOnly` in storeReports.jsx.
+const ADMIN_ONLY_REPORTS = new Set(['netSales']);
+
 const REPORTS = {
+  // OrnaVerse "Net Sales" (POS/NetSalesReport/List): one row per bill, bills dated in the range (see netSalesRows).
+  // Checked live 2026-12-31 against OrnaVerse's own screen and totals.
+  //
+  // Mode of payment: Net Sales folds modes into a few columns (Razorpay and Zomato under RTGS, COD-Amazon under
+  // Cash, credit and debit both under Card) and has no EMI column. So the text comes from the bill's own payment
+  // lines (Receipts (Detailed)) — exact mode and card machine's bank — plus the advance paid earlier against the
+  // order, which is not a line on the bill. Checked on Dec 2026: 483 bills fully covered by their lines, 122 with
+  // the rest equal to their advance. Bills with no lines fall back to the Net Sales columns.
+  async netSales(session, { companyIds, fromDate, toDate }) {
+    const withRefs = daysBetween(fromDate, toDate) < REF_MAX_DAYS;
+    const [rows, linesByBill] = await Promise.all([
+      netSalesRows(session, companyIds, fromDate, toDate),
+      invoicePaymentLines(session, companyIds, fromDate, toDate),
+    ]);
+
+    // Reference numbers for bills with a card / EMI / Razorpay payment, only for ranges up to a month.
+    const refBills = withRefs
+      ? [...new Set(rows.flatMap((r) => (linesByBill.get(r.document_no) ?? [])
+        .filter((l) => REF_MODES.test(l.mode) && l.transaction_id != null).map((l) => l.transaction_id)))]
+      : [];
+    const refsById = refBills.length ? await invoiceReferences(session, refBills) : new Map();
+
+    const out = rows.map((r) => {
+      const columns = NET_SALES_MODES.filter(([key]) => Math.abs(num(r[key])) >= 0.005);
+      const columnRest = round2(num(r.net_amount) - num(r.balance_amount) - columns.reduce((s, [key]) => s + num(r[key]), 0));
+      const lines = linesByBill.get(r.document_no) ?? [];
+      const linesTotal = lines.reduce((s, l) => s + l.amount, 0);
+      const paymentMode = lines.length
+        ? describePayments(lines, round2(num(r.net_amount) - num(r.balance_amount) - linesTotal), num(r.balance_amount))
+        : [
+          ...columns.map(([key, label]) => `${label} ${rupees(num(r[key]))}`),
+          ...(Math.abs(columnRest) >= 1 ? [`Other ${rupees(columnRest)}`] : []),
+          ...(num(r.balance_amount) >= 1 ? [`Unpaid ${rupees(num(r.balance_amount))}`] : []),
+        ].join(' + ');
+
+      const billId = lines.find((l) => l.transaction_id != null)?.transaction_id;
+      const refs = billId != null ? refsById.get(billId) : undefined;
+      const refLines = refs ?? [];
+      return {
+        bill_date: dayOf(r.document_date),
+        document_no: r.document_no,
+        party_name: r.party_name,
+        payment_mode: paymentMode || '—',
+        reference_no: refLines.map((p) => p.ref).filter(Boolean).join(', ') || null,
+        payment_details: refLines.map((p) => [modeLabel(p.mode, p.bank), rupees(p.amount), p.ref ? `Ref ${p.ref}` : 'No ref'].join(' · ')).join('; ') || null,
+        // A bill with card / EMI / Razorpay payments whose reference numbers could not be read (range too long or a failed read).
+        refs_unavailable: lines.some((l) => REF_MODES.test(l.mode)) && refs == null,
+        sub_total: num(r.sub_total),
+        discount: num(r.discount),
+        taxable_amount: num(r.taxable_amount),
+        tax_amount: num(r.tax_amount),
+        net_amount: num(r.net_amount),
+        net_sales_amount: num(r.net_sales_amount),
+        balance_amount: num(r.balance_amount),
+        ...Object.fromEntries(NET_SALES_MODES.map(([key]) => [key, num(r[key])])),
+        other_mode: Math.abs(columnRest) >= 1 ? columnRest : 0,
+        company_id: r.company_id,
+      };
+    });
+    const missing = out.filter((r) => r.refs_unavailable).length;
+    return {
+      rows: out,
+      notice: !withRefs && missing
+        ? `Reference numbers are shown for ranges up to ${REF_MAX_DAYS} days. Narrow the dates to see them for the ${missing} card, EMI and Razorpay bills here.`
+        : null,
+    };
+  },
+
   // OrnaVerse POS Dashboard "Payment Collections", one call per store.
   async collections(session, { companyIds, fromDate, toDate }) {
     const rows = await perStore(companyIds, async (companyId) => {
@@ -320,6 +492,10 @@ export async function POST(request) {
   const run = Object.hasOwn(REPORTS, report) ? REPORTS[report] : null;
   if (!run || !isValidCompanyIds(companyIds) || !DATE_RE.test(fromDate ?? '') || !DATE_RE.test(toDate ?? '')) {
     return Response.json({ error: 'report, companyIds, fromDate and toDate (YYYY-MM-DD) are required' }, { status: 400 });
+  }
+  // Admin-only reports: decided by the signed session, never by the client.
+  if (ADMIN_ONLY_REPORTS.has(report) && !session.isSuperAdmin) {
+    return Response.json({ error: 'Only an admin login can open this report' }, { status: 403 });
   }
 
   try {

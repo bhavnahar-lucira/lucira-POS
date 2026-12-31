@@ -18,13 +18,13 @@ export function ReportNotes({ notes, title = 'How these numbers are calculated' 
   );
 }
 
-export function LiveStatus({ updatedAt, isRefreshing, isLive }) {
+export function LiveStatus({ updatedAt, isRefreshing, isLive, refreshMs = LIVE_REPORT_REFRESH_MS }) {
   if (!updatedAt) return null;
   const time = new Date(updatedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   return (
     <p className="text-xs text-muted-foreground" aria-live="polite">
       {isRefreshing ? 'Refreshing…' : `Updated ${time}`}
-      {isLive && ` · refreshes every ${LIVE_REPORT_REFRESH_MS / 60000} minutes while open`}
+      {isLive && ` · refreshes every ${refreshMs / 60000} minutes while open`}
     </p>
   );
 }

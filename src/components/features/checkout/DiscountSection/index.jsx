@@ -31,8 +31,9 @@ export default function DiscountSection({ compact = false, onViewCart }) {
     ...(invoice?.promotionDetails ?? []),
     ...(order?.promotionDetails ?? []),
   ];
-  const { validatePromo, isValidating } = usePromoValidation({ invoice, order });
-  const notReadyToCheck = !invoice?.lineItems?.length && !order?.lineItems?.length;
+  const { validatePromo, isValidating } = usePromoValidation({ invoice, order, isPricing });
+  // Also while re-pricing: the cart on screen is then the previous one, not what a new code should be checked on.
+  const notReadyToCheck = isPricing || (!invoice?.lineItems?.length && !order?.lineItems?.length);
   const disabledHint = isEmpty
     ? 'Add items to your cart before applying a promo code.'
     : 'Still pricing your cart — promo codes can be applied once that’s done.';

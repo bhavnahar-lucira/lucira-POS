@@ -693,6 +693,8 @@ export function mapPricedLinesToCart(items, lineItems, lineCounts) {
     color_stone_pieces: 0, color_stone_weight: 0,
     other_pieces: 0, other_weight: 0,
     skus: [],
+    // The material / labour lines of every piece, for the breakdown's original → offer → after view.
+    item_components: [], item_operations: [],
   });
   const round2 = (n) => +n.toFixed(2);
 
@@ -725,6 +727,8 @@ export function mapPricedLinesToCart(items, lineItems, lineCounts) {
       acc.other_pieces       += r.other_pieces ?? 0;
       acc.other_weight       += r.other_weight ?? 0;
       if (r.sku) acc.skus.push(r.sku);
+      if (Array.isArray(r.item_components)) acc.item_components.push(...r.item_components);
+      if (Array.isArray(r.item_operations)) acc.item_operations.push(...r.item_operations);
       return acc;
     }, emptyTotals());
 
@@ -769,6 +773,10 @@ export function mapPricedLinesToCart(items, lineItems, lineCounts) {
         other_pieces:       totals.other_pieces,
         other_weight:       round2(totals.other_weight),
         sub_total:          subTotal,
+        // Offers on this line: its total, and the material/labour lines each carrying their own share.
+        discount:           round2(totals.discount),
+        item_components:    totals.item_components,
+        item_operations:    totals.item_operations,
         taxable_amount:     round2(totals.taxable_amount),
         tax_amount:         round2(totals.tax_amount),
         net_amount:         round2(totals.net_amount),
@@ -845,6 +853,12 @@ export function getDeferredFreeGifts(items, { invoice, order }) {
  * @param {{ invoice: {cartItems, lineItems}|null, order: {cartItems, lineItems}|null }} split
  * @returns {{ key: string, item: object, displayQuantity: number, documentType: 'invoice'|'order'|null, priced: object|null }[]}
  */
+// A line's pricing plus the offers applied to its document, so its breakdown can name each discount.
+function withOffers(priced, documentType, promotionDetails) {
+  if (!priced) return null;
+  return { ...priced, documentType, breakdown: { ...priced.breakdown, promotions: promotionDetails ?? [] } };
+}
+
 export function buildCartDisplayRows(items, { invoice, order }) {
   if (!items?.length) return [];
 
@@ -866,7 +880,7 @@ export function buildCartDisplayRows(items, { invoice, order }) {
         const priced  = invoiceMap.get(localIndex);
         rows.push({
           key: `${key}-invoice`, item, displayQuantity: portion.quantity,
-          documentType: 'invoice', priced: priced ? { ...priced, documentType: 'invoice' } : null,
+          documentType: 'invoice', priced: withOffers(priced, 'invoice', invoice.promotionDetails),
         });
       }
     }
@@ -878,7 +892,7 @@ export function buildCartDisplayRows(items, { invoice, order }) {
         const priced  = orderMap.get(localIndex);
         rows.push({
           key: `${key}-order`, item, displayQuantity: portion.quantity,
-          documentType: 'order', priced: priced ? { ...priced, documentType: 'order' } : null,
+          documentType: 'order', priced: withOffers(priced, 'order', order.promotionDetails),
         });
       }
     }

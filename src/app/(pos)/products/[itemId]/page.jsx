@@ -25,6 +25,8 @@ import ProductTrustBadge     from '@/components/features/products/ProductTrustBa
 import ProductStorySection   from '@/components/features/products/ProductStorySection';
 import CustomizeSheet        from '@/components/features/products/CustomizeSheet';
 import PriceBreakdown        from '@/components/features/products/PriceBreakdown';
+import ProductOffersCard     from '@/components/features/products/ProductOffersCard';
+import { useProductOffers }  from '@/hooks/products/useProductOffers';
 import TodaysRateStrip       from '@/components/features/products/TodaysRateStrip';
 import ProductStickyActionBar from '@/components/features/products/ProductStickyActionBar';
 import ProductTrustSection   from '@/components/features/products/ProductTrustSection';
@@ -196,6 +198,13 @@ function ProductDetailScreen() {
     isError:   pricingError,
     refetch:   refetchPricing,
   } = useVariantPricing(activeItem ?? null, { pieceId: selectedPieceId });
+
+  // Today's automatic offers on this piece, worked out locally; "Show in breakdown" prices the breakdown with them.
+  const productOffers = useProductOffers((livePricing?.sub_total ?? 0) > 0 ? livePricing : null, {
+    itemGroupId: activeItem?.item_group_id ?? product?.item_group_id,
+  });
+  const [offersInBreakdown, setOffersInBreakdown] = useState(false);
+  const breakdownPriced = offersInBreakdown && productOffers.withOffers ? productOffers.withOffers : livePricing;
 
   const numericUnitPrice = (livePricing?.sub_total ?? 0) > 0
     ? livePricing.sub_total
@@ -521,7 +530,21 @@ function ProductDetailScreen() {
             
             <TodaysRateStrip />
             
-            {numericUnitPrice != null && <PriceBreakdown priced={livePricing} showComponents />}
+            {numericUnitPrice != null && (
+              <ProductOffersCard
+                priced={livePricing}
+                offers={productOffers.offers}
+                withOffers={productOffers.withOffers}
+                saving={productOffers.saving}
+                isLoading={productOffers.isLoading}
+                isError={productOffers.isError}
+                onRetry={productOffers.refetch}
+                showInBreakdown={offersInBreakdown && Boolean(productOffers.withOffers)}
+                onToggleBreakdown={() => setOffersInBreakdown((v) => !v)}
+              />
+            )}
+
+            {numericUnitPrice != null && <PriceBreakdown priced={breakdownPriced} showComponents />}
 
             <CompleteTheLookCarousel compact product={product} itemCode={activeItem?.item_code ?? product.item_code} activeStoreId={activeStoreId} />
 

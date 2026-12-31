@@ -116,20 +116,22 @@ async function openAdvanceRows(partyId) {
 }
 
 /**
- * The customer's advance receipts that are still completely unused (balance = amount), with their
- * payment lines — so an advance already booked in OrnaVerse can be linked instead of booked twice.
+ * The customer's advance receipts with money still open on them, with their payment lines — so an advance
+ * already booked in OrnaVerse can be linked instead of booked twice. `amount` is what is left to use (all of
+ * it on an unused receipt; the rest when part went to another bill) and `total` the receipt's full amount.
  * @param {number} partyId
  */
 export async function listUnusedAdvanceReceipts(partyId) {
-  const rows = (await openAdvanceRows(partyId))
-    .filter((r) => Math.abs(Number(r.balance_amount) - Number(r.amount)) < 0.01);
+  const rows = await openAdvanceRows(partyId);
   return mapWithConcurrency(rows, async (r) => {
     const entity = (await getAdvanceReceiptDetail(r.transaction_id))?.Entity ?? {};
+    const balance = Number(r.balance_amount) || 0;
     return {
       id: r.transaction_id,
       documentNo: r.document_no,
       documentDate: r.document_date,
-      amount: Number(r.amount) || 0,
+      amount: balance,
+      total: Math.max(Number(entity.total_amount) || 0, Number(r.amount) || 0, balance),
       details: (entity.details ?? []).map((d) => ({
         modeId: d.mode_id, modeName: d.mode_name || `Mode ${d.mode_id}`, modeCode: d.mode_code ?? '',
         amount: Number(d.amount) || 0, bankPosId: d.bank_pos ? Number(d.bank_pos) : null, refNo: d.ref_no ?? '',

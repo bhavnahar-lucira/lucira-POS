@@ -6,6 +6,7 @@ import { claimFiles, historyEntry, getTodayGoldRate, commentEntry, resubmitField
 import { postUpstream } from '@/lib/reports/serverAccess';
 import { specChanges as changedSpecs } from './designSpecs';
 import { verifyAdvanceCredit } from './advanceCredit';
+import { verifyAdvanceReceipt } from './advanceReceipt';
 
 const fail = (error, status = 409) => ({ error, status });
 
@@ -26,21 +27,6 @@ export function newTicketItem(ticketNumber, seq, specs, images, now) {
 }
 
 const prefixed = (prefix, fields) => Object.fromEntries(Object.entries(fields).map(([k, v]) => [`${prefix}.${k}`, v]));
-
-async function verifyAdvanceReceipt(session, ticket, receiptId, amount) {
-  let receipt;
-  try {
-    receipt = (await postUpstream(session, 'Services/POS/Receipt/Retrieve', { EntityId: receiptId }))?.Entity;
-  } catch (err) {
-    console.error('[ticketing] receipt retrieve', err?.message);
-    return { error: fail('Could not verify the advance receipt with OrnaVerse. Please try again.', 502) };
-  }
-  if (!receipt || !receipt.is_advance || receipt.party_id !== ticket.customer_party_id
-    || Math.abs((receipt.total_amount ?? 0) - amount) > 0.01) {
-    return { error: fail("The advance receipt doesn't match this customer and amount.") };
-  }
-  return { receipt };
-}
 
 /**
  * Builds the MongoDB write for an action on a multi-product ticket.
@@ -128,12 +114,14 @@ export async function buildMultiAction({ input, ticket, session, store, request,
         return fail('This credit is already used as an advance on this ticket.');
       }
     } else if (input.order.amount_received) {
-      const { error, receipt } = await verifyAdvanceReceipt(session, ticket, input.order.advance_receipt_id, input.order.amount_received);
-      if (error) return error;
+      const { error, status, receipt } = await verifyAdvanceReceipt(session, ticket, input.order.advance_receipt_id, input.order.amount_received);
+      if (error) return fail(error, status);
       advance = {
         transaction_id: input.order.advance_receipt_id,
         document_no: receipt.document_no ?? null,
-        amount: receipt.total_amount,
+        // What this ticket takes from the receipt: its total, or what was left on it if part went to another bill.
+        amount: input.order.amount_received,
+        receipt_total: receipt.total_amount,
         document_date: receipt.document_date ?? null,
         received_on: input.order.advance_received_on,
         payments: input.order.payments,

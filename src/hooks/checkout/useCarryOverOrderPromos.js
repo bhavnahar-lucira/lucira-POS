@@ -12,7 +12,7 @@ export function useCarryOverOrderPromos({ invoice, order, isPricing }) {
   const dispatch = useDispatch();
   const pending = useSelector(selectPendingOrderPromoCodes);
   const applied = useSelector(selectAppliedPromos);
-  const { validatePromo } = usePromoValidation({ invoice, order });
+  const { validatePromo } = usePromoValidation({ invoice, order, isPricing });
   const ready = !isPricing && !!(invoice?.lineItems?.length || order?.lineItems?.length);
 
   useEffect(() => {

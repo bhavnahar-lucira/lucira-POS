@@ -3,11 +3,12 @@ import APP_CONFIG from '@/constants/appConfig';
 
 export const LIVE_REPORT_REFRESH_MS = 10 * 60 * 1000;
 
-/** Ranges that include today keep refreshing while open, so new bills and orders show up; past ranges can't change. */
-export function liveReportOptions(toDate) {
+/** Ranges that include today keep refreshing while open, so new bills and orders show up; past ranges can't change.
+ *  A report can refresh more often (refreshMs) and also when the window regains focus (refetchOnFocus). */
+export function liveReportOptions(toDate, { refreshMs = LIVE_REPORT_REFRESH_MS, refetchOnFocus = false } = {}) {
   const isLive = !!toDate && toDate >= todayDateString();
   return isLive
-    ? { staleTime: 60 * 1000, refetchInterval: LIVE_REPORT_REFRESH_MS, refetchOnWindowFocus: false }
+    ? { staleTime: Math.min(60 * 1000, refreshMs), refetchInterval: refreshMs, refetchOnWindowFocus: refetchOnFocus }
     : { staleTime: APP_CONFIG.STALE_TIME.ANALYTICS, refetchOnWindowFocus: false };
 }
 

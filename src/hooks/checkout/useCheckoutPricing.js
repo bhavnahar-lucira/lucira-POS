@@ -92,6 +92,13 @@ export function useCheckoutPricing({ refetchOnWindowFocus = false } = {}) {
 
     gcTime: 0,
     retry: false,
+    // While a change (an offer removed or added, a quantity) re-prices, keep showing the last priced cart instead
+    // of blanking it — OrnaVerse's counter never empties the cart while it recalculates. Same store and a
+    // non-empty cart only. isLoading below stays true until the new prices arrive, so Place Order, promo checks
+    // and the gold-coin / carry-over effects still wait for them (they all gate on it).
+    placeholderData: (previousData, previousQuery) => (
+      debouncedItems.length > 0 && previousQuery?.queryKey?.[1] === activeStoreId ? previousData : undefined
+    ),
     queryFn: async () => {
       const split = await buildPricedLineItems({ items: debouncedItems, activeStoreId });
 

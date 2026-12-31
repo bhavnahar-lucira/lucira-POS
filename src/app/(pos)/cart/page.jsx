@@ -1,5 +1,6 @@
 'use client';
 
+import { Loader2 } from 'lucide-react';
 import { useMemo } from 'react';
 import CartItemRow from '@/components/features/cart/CartItemRow';
 import CartEmptyState from '@/components/features/cart/CartEmptyState';
@@ -63,7 +64,16 @@ export default function CartPage() {
             </p>
           )}
 
-          <div className="rounded-xl border border-border bg-card px-4">
+          {/* While an offer/quantity change re-prices, the last prices stay on screen, dimmed (useCheckoutPricing). */}
+          <div
+            aria-busy={isPricing}
+            className={`rounded-xl border border-border bg-card px-4 transition-opacity duration-200 ${isPricing && (invoice || order) ? 'opacity-60' : ''}`}
+          >
+            {isPricing && (invoice || order) && (
+              <p className="flex items-center gap-1.5 pt-3 text-xs font-medium text-muted-foreground" role="status">
+                <Loader2 size={12} className="animate-spin" aria-hidden="true" /> Updating prices…
+              </p>
+            )}
             {displayRows.map((row) => (
               <CartItemRow
                 key={row.key}

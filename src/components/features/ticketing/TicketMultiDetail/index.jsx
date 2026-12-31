@@ -644,10 +644,10 @@ function ConfirmTicketOrderDialog({ ticket, pendingItems, isOpen, onOpenChange, 
           )}
           {!receiptLocked && !advanceCredit && unusedAdvances.length > 0 && (
             <div className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 sm:col-span-2 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-              <p className="font-medium">{ticket.customer_name} already has unused advance receipts. If the advance was already taken, link it here instead of booking it again:</p>
+              <p className="font-medium">{ticket.customer_name} has advance receipts with money still left on them. If the advance was already taken, link it here instead of booking it again:</p>
               {unusedAdvances.map((r) => (
                 <div key={r.id} className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-                  <span><strong>{r.documentNo}</strong> · {formatAmountOrDash(r.amount)} · {formatProfileDate(r.documentDate)}</span>
+                  <span><strong>{r.documentNo}</strong> · {formatAmountOrDash(r.amount)}{r.total - r.amount > 0.01 && ` left of ${formatAmountOrDash(r.total)}`} · {formatProfileDate(r.documentDate)}</span>
                   <Button type="button" size="sm" variant="outline" className="h-9 bg-background" onClick={() => linkExistingReceipt(r)}>Use this receipt</Button>
                 </div>
               ))}

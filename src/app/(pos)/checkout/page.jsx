@@ -348,7 +348,8 @@ function CheckoutScreen() {
               <Package size={16} className="text-accent shrink-0" aria-hidden="true" />
               Order Items <span className="text-muted-foreground font-normal text-xs">({displayRows.length} item{displayRows.length !== 1 ? 's' : ''})</span>
             </h2>
-            <div>
+            {/* While a change re-prices, the last prices stay on screen, dimmed (useCheckoutPricing). */}
+            <div aria-busy={isPricing} className={`transition-opacity duration-200 ${isPricing && hasDoc ? 'opacity-60' : ''}`}>
               {displayRows.map((row) => (
                 <CartItemRow
                   key={row.key}

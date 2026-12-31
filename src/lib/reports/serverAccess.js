@@ -29,7 +29,7 @@ export async function getAuthorizedStores(session, companyIds) {
   return selected.every(Boolean) ? selected : null;
 }
 
-export async function postUpstream(session, path, body) {
+export async function postUpstream(session, path, body, { timeoutMs = 25_000 } = {}) {
   const headers = { 'Content-Type': 'application/json', Cookie: session.cookie };
   if (session.csrf) headers['X-CSRF-TOKEN'] = session.csrf;
   const res = await fetch(`${UPSTREAM}/${path}`, {
@@ -37,7 +37,7 @@ export async function postUpstream(session, path, body) {
     headers,
     body: JSON.stringify(body),
     cache: 'no-store',
-    signal: AbortSignal.timeout(25_000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!res.ok) {
     const err = new Error(`${path} failed: HTTP ${res.status}`);

@@ -21,7 +21,75 @@ const SESSION_NOTE = ['Store', 'OrnaVerse gives this list only for the store you
  * Day-to-day store reports. `dates`: 'range' uses the From–To dates; 'current' always shows the position right now.
  * `pivot` turns the server rows into the table shown (Collections: one row per store, one column per payment mode).
  */
+// OrnaVerse "Net Sales" payment columns, in its order; the export carries one column each.
+const NET_SALES_MODE_COLUMNS = [
+  ['cash', 'Cash'], ['card', 'Card'], ['upi', 'UPI'], ['rtgs', 'RTGS'], ['neft', 'NEFT'], ['cheque', 'Cheque'],
+  ['gift', 'Gift Card'], ['old_gold', 'Old Gold'], ['advance', 'Advance'], ['sales_return', 'Sales Return'],
+  ['exchange', 'Exchange'], ['loyalty_points', 'Loyalty Points'], ['scheme', 'Scheme'], ['other_mode', 'Not in OrnaVerse’s columns (e.g. EMI)'],
+].map(([key, label]) => ({ key, label: `${label} (OrnaVerse column)`, ...amount, hidden: true }));
+
+const sum = (rows, key) => rows.reduce((s, r) => s + (Number(r[key]) || 0), 0);
+
 export const STORE_REPORTS = {
+  netSales: {
+    label: 'Net Sales',
+    // Admin (super admin) logins only — hidden from store logins, and refused by /api/reports/store for them.
+    adminOnly: true,
+    // Range including today: re-read every 2 min (the server keeps today's result 2 min) and when the window regains focus.
+    liveRefreshMs: 2 * 60 * 1000,
+    dates: 'range',
+    filenamePrefix: 'net-sales',
+    // Store name and number are part of this report, so the page doesn't add its own store columns.
+    includesStore: true,
+    // Export: store-wise puts each store on its own sheet.
+    storeWiseExport: true,
+    emptyMessage: 'No bills in this range.',
+    columns: [
+      { key: 'store_code', label: 'Store No.', mobile: true },
+      { key: 'store_name', label: 'Store Name', filter: true },
+      { key: 'bill_date', label: 'Date', format: date },
+      { key: 'document_no', label: 'Invoice No.', mobile: true },
+      { key: 'party_name', label: 'Party Name', mobile: true },
+      { key: 'payment_mode', label: 'Mode of Payment' },
+      { key: 'reference_no', label: 'Reference No.', format: text },
+      { key: 'payment_details', label: 'Payment Details', format: text, hidden: true },
+      { key: 'net_amount', label: 'Total Amount (incl. GST)', ...amount, mobile: true },
+      { key: 'net_sales_amount', label: 'Net Sales', ...amount },
+      { key: 'sub_total', label: 'Sub Total', ...amount, hidden: true },
+      { key: 'discount', label: 'Discount', ...amount, hidden: true },
+      { key: 'taxable_amount', label: 'Taxable Amount', ...amount, hidden: true },
+      { key: 'tax_amount', label: 'GST', ...amount, hidden: true },
+      { key: 'balance_amount', label: 'Unpaid Balance', ...amount, hidden: true },
+      ...NET_SALES_MODE_COLUMNS,
+    ],
+    // The export always has every amount and one column per payment mode, whatever is ticked on screen.
+    exportAllColumns: true,
+    // OrnaVerse's own totals above its Net Sales grid, worked out the same way (checked to the paisa).
+    summary: (rows) => {
+      const total = sum(rows, 'net_amount');
+      return [
+        { label: 'Bills', value: rows.length, isCount: true },
+        { label: 'Total Sales (incl. GST)', value: total },
+        { label: 'Net Sales', value: total - sum(rows, 'tax_amount') - sum(rows, 'sales_return') - sum(rows, 'exchange') - sum(rows, 'balance_amount') },
+        { label: 'Discount', value: sum(rows, 'discount') },
+        { label: 'GST', value: sum(rows, 'tax_amount') },
+        { label: 'Unpaid Balance', value: sum(rows, 'balance_amount') },
+      ];
+    },
+    notes: [
+      ['Source', 'OrnaVerse Reports → POS → “Net Sales”, one store at a time, for bills dated in the range — the same rows OrnaVerse shows.'],
+      ['Store No.', 'The store’s code in OrnaVerse; every invoice number starts with it (PN1-LJ-…).'],
+      ['Total Amount', 'The bill total including GST.'],
+      ['Net Sales (per bill)', 'OrnaVerse’s own figure: the bill after discount, before GST, less loyalty points redeemed.'],
+      ['Net Sales (total)', 'As OrnaVerse totals it: Total Sales − GST − sales returns − exchanges − unpaid balance, for every bill in the date range and stores chosen (the table’s own search and filters don’t change the totals).'],
+      ['Mode of Payment', 'Each payment taken on the bill with its exact mode as entered at the counter (Credit Card, Debit Card, EMI, Razorpay, UPI…) and, for card machines, the bank in brackets (HDFC, IDFC). “Advance” is what was paid earlier against the order. Return, exchange, old gold, loyalty and scheme are adjustments, not money received.'],
+      ['Reference No.', 'Typed at the counter for each card swipe, EMI and Razorpay payment (Razorpay: its payment ID). Read from the bill itself, so it is shown for ranges up to 31 days. Payment Details (Columns menu and export) lists each payment with its reference.'],
+      ['Card machine', 'OrnaVerse records the bank of the card machine, not the provider (e.g. Pine Labs).'],
+      ['OrnaVerse columns', 'The per-mode amount columns are OrnaVerse’s own Net Sales columns: they put Razorpay and Zomato under RTGS, COD-Amazon under Cash, and credit and debit cards together under Card, and have no EMI column (shown as “Not in OrnaVerse’s columns”).'],
+      ['Export', 'Export Excel puts everything on one sheet. Export store-wise puts each store on its own sheet. Both carry every amount, the payment details and OrnaVerse’s per-mode columns.'],
+    ],
+  },
+
   collections: {
     label: 'Collections',
     dates: 'range',

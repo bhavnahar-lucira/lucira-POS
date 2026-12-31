@@ -13,6 +13,7 @@ import { buildHoldAction, responseFollowUp } from '@/lib/ticketing/responseActio
 import { postUpstream } from '@/lib/reports/serverAccess';
 import { specChanges as changedSpecs } from '@/lib/ticketing/designSpecs';
 import { verifyAdvanceCredit } from '@/lib/ticketing/advanceCredit';
+import { verifyAdvanceReceipt } from '@/lib/ticketing/advanceReceipt';
 import { getWorkflowStatusForTicket } from '@/lib/workflow/workflowOrdersClient';
 
 
@@ -170,22 +171,16 @@ export async function POST(request, { params }) {
           if (res.error) return Response.json({ error: res.error }, { status: res.status });
           advanceReceipt = res.credit;
         } else if (input.order.amount_received) {
-          // The advance must be a real OrnaVerse advance receipt for this customer and amount.
-          let receipt;
-          try {
-            receipt = (await postUpstream(session, 'Services/POS/Receipt/Retrieve', { EntityId: input.order.advance_receipt_id }))?.Entity;
-          } catch (err) {
-            console.error('[api/ticketing/:ticketNumber] receipt retrieve', err?.message);
-            return Response.json({ error: 'Could not verify the advance receipt with OrnaVerse. Please try again.' }, { status: 502 });
-          }
-          if (!receipt || !receipt.is_advance || receipt.party_id !== ticket.customer_party_id
-            || Math.abs((receipt.total_amount ?? 0) - input.order.amount_received) > 0.01) {
-            return Response.json({ error: "The advance receipt doesn't match this customer and amount." }, { status: 409 });
-          }
+          // The advance must be a real OrnaVerse advance receipt for this customer, with the amount still open on it.
+          const res = await verifyAdvanceReceipt(session, ticket, input.order.advance_receipt_id, input.order.amount_received);
+          if (res.error) return Response.json({ error: res.error }, { status: res.status });
+          const { receipt } = res;
           advanceReceipt = {
             transaction_id: input.order.advance_receipt_id,
             document_no: receipt.document_no ?? null,
-            amount: receipt.total_amount,
+            // What this ticket takes from the receipt: its total, or what was left on it if part went to another bill.
+            amount: input.order.amount_received,
+            receipt_total: receipt.total_amount,
             document_date: receipt.document_date ?? null,
           };
         }

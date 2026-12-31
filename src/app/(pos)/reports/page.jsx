@@ -54,6 +54,7 @@ const storeTab = (key) => ({ key, label: STORE_REPORTS[key].label });
 const BASE_TABS = [
   { key: 'summary', label: 'Sales Summary' },
   { key: 'atv', label: 'ATV' },
+  storeTab('netSales'),
   storeTab('collections'),
   storeTab('orderStatus'),
   storeTab('balanceDue'),
@@ -400,10 +401,17 @@ const ATV_NOTES = [
   ['Values', 'Use Columns to show the value behind each ATV. Store logins see only their own store; super admins can pick any store or all stores.'],
 ];
 
-function ReportTableTab({ columns, rows, notes, banner, emptyMessage, isLoading, isError, onRetry, onViewChange, toolbar, actions, tableKey, liveStatus }) {
+function ReportTableTab({ columns, rows, notes, banner, summary, emptyMessage, isLoading, isError, onRetry, onViewChange, toolbar, actions, tableKey, liveStatus }) {
   return (
     <div className="flex flex-col gap-3">
       <LiveStatus {...liveStatus} />
+      {summary && !isError && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+          {summary.map((k) => (isLoading
+            ? <KPICard key={k.label} isLoading />
+            : <KPICard key={k.label} label={k.label} value={k.isCount ? k.value.toLocaleString('en-IN') : formatAmount(k.value)} />))}
+        </div>
+      )}
       {banner && (
         <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
           {banner}
@@ -723,7 +731,9 @@ export default function ReportsPage() {
   const storeRange = isCurrentPosition
     ? { companyIds: range.companyIds, fromDate: ALL_HISTORY_FROM, toDate: todayDateString() }
     : range;
-  const storeReport = useStoreReport(storeReportDef ? activeTab : null, { ...storeRange, enabled: !!storeReportDef });
+  const storeReport = useStoreReport(storeReportDef ? activeTab : null, {
+    ...storeRange, enabled: !!storeReportDef, refreshMs: storeReportDef?.liveRefreshMs, refetchOnFocus: !!storeReportDef?.liveRefreshMs,
+  });
   const isLiveRange = isCurrentPosition || toDate >= todayDateString();
   const categoryReport = useCategoryWiseSalesReport({ ...range, enabled: activeTab === 'category' });
   const salesPersonReport = useSalesPersonWiseSalesReport({ ...range, enabled: activeTab === 'salesperson' });
@@ -744,7 +754,9 @@ export default function ReportsPage() {
   // confirmed live 2026-10-16: OrnaVerse's own AdhocReport/List 400s with
   // Error.Code "AccessDenied" for an account with no Reporting:AdhocReports:
   // View permission, surfaced here via isPermissionError.
-  const TABS = adhocReportsList.isPermissionError ? BASE_TABS : [...BASE_TABS, ADHOC_TAB];
+  // Admin-only reports (e.g. Net Sales) are not offered to store logins at all.
+  const visibleBaseTabs = isSuperAdmin ? BASE_TABS : BASE_TABS.filter((t) => !STORE_REPORTS[t.key]?.adminOnly);
+  const TABS = adhocReportsList.isPermissionError ? visibleBaseTabs : [...visibleBaseTabs, ADHOC_TAB];
 
   // Memoized so a parent re-render doesn't hand the table new arrays (which would reset its page).
   const storeReportRows = storeReport.rows;
@@ -753,8 +765,8 @@ export default function ReportsPage() {
     const scoped = scopeRowsToStores(storeReportRows, availableStores, companyKey ? companyKey.split(',').map(Number) : []);
     const view = storeReportDef.pivot
       ? storeReportDef.pivot(scoped)
-      : { rows: scoped, columns: isAllStores ? [...STORE_COLUMNS, ...storeReportDef.columns] : storeReportDef.columns };
-    return { ...view, filenamePrefix: storeReportDef.filenamePrefix, notes: storeReportDef.notes };
+      : { rows: scoped, columns: isAllStores && !storeReportDef.includesStore ? [...STORE_COLUMNS, ...storeReportDef.columns] : storeReportDef.columns };
+    return { ...view, filenamePrefix: storeReportDef.filenamePrefix, notes: storeReportDef.notes, summary: storeReportDef.summary };
   }, [storeReportDef, storeReportRows, availableStores, companyKey, isAllStores]);
 
   const BASE_REPORTS = useMemo(() => {
@@ -802,7 +814,7 @@ export default function ReportsPage() {
         ? adhocReportRun.rows.length > 0
         : (TAB_REPORTS[activeTab]?.rows.length ?? 0) > 0;
 
-  const handleExport = () => {
+  const handleExport = (storeWise = false) => {
     if (activeTab === 'summary') {
       if (!summaryReport.data) return;
       downloadXlsx(`sales-summary_${fromDate}_to_${toDate}.xlsx`, [
@@ -994,13 +1006,23 @@ export default function ReportsPage() {
     const view = exportViewRef.current;
     if (!view?.rows.length) return;
     const { filenamePrefix, notes } = TAB_REPORTS[activeTab];
+    // Some reports export every column (e.g. one per payment mode), not only the ones ticked on screen.
+    const columns = storeReportDef?.exportAllColumns ? TAB_REPORTS[activeTab].columns : view.columns;
     const filename = activeTab === 'stock'
       ? `${filenamePrefix}_as_of_${toDate}.xlsx`
       : isCurrentPosition
         ? `${filenamePrefix}_as_of_${todayDateString()}.xlsx`
-        : `${filenamePrefix}_${fromDate}_to_${toDate}.xlsx`;
+        : `${filenamePrefix}${storeWise ? '_store-wise' : ''}_${fromDate}_to_${toDate}.xlsx`;
+    // Store-wise: one sheet per store (in the order shown), named by its code — sheet names must be unique, ≤ 31 chars.
+    const reportSheets = storeWise
+      ? [...view.rows.reduce((m, r) => m.set(r.store_code ?? 'Store', [...(m.get(r.store_code ?? 'Store') ?? []), r]), new Map())].map(([code, rows]) => ({
+        name: `${code} ${rows[0]?.store_name ?? ''}`.replace(/[\\/?*[\]:]/g, ' ').slice(0, 31).trim(),
+        columns,
+        rows,
+      }))
+      : [{ name: 'Report', columns, rows: view.rows }];
     downloadXlsx(filename, [
-      { name: 'Report', columns: view.columns, rows: view.rows },
+      ...reportSheets,
       ...(notes ? [{
         name: 'How it is calculated',
         columns: [{ key: 'term', label: 'Term' }, { key: 'text', label: 'Meaning' }],
@@ -1135,18 +1157,35 @@ export default function ReportsPage() {
     </>
   );
 
+  // Store-wise export (one sheet per store) where the report offers it and more than one store is shown.
+  const canExportStoreWise = !!storeReportDef?.storeWiseExport && selectedCompanyIds.length > 1;
   const exportButton = (className) => (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      onClick={handleExport}
-      disabled={!canExport}
-      className={`gap-1.5 ${className}`}
-    >
-      <Download size={14} aria-hidden="true" />
-      Export Excel
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        onClick={() => handleExport(false)}
+        disabled={!canExport}
+        className={`gap-1.5 ${className}`}
+      >
+        <Download size={14} aria-hidden="true" />
+        Export Excel
+      </Button>
+      {canExportStoreWise && (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => handleExport(true)}
+          disabled={!canExport}
+          className={`gap-1.5 ${className}`}
+        >
+          <Download size={14} aria-hidden="true" />
+          Export store-wise
+        </Button>
+      )}
+    </>
   );
 
   // Desktop: each tab's own filters sit in its table's toolbar row (mobile keeps them in the bottom sheet).
@@ -1299,11 +1338,12 @@ export default function ReportsPage() {
               columns={TAB_REPORTS[activeTab].columns}
               rows={TAB_REPORTS[activeTab].rows}
               notes={storeReportDef.notes}
+              summary={storeReportDef.summary ? storeReportDef.summary(TAB_REPORTS[activeTab].rows) : null}
               banner={storeReportDef.sessionStore && showStoreSummary
                 ? `OrnaVerse gives ${storeReportDef.label} only for the store you are logged into (${companyName ?? 'active store'}), so only that store is shown. Switch store in the top bar to see another.`
                 : storeReportDef.sessionStore && companyKey !== String(companyId)
                   ? `OrnaVerse gives ${storeReportDef.label} only for the store you are logged into. Switch to this store in the top bar to see it.`
-                  : null}
+                  : storeReport.notice}
               emptyMessage={storeReportDef.emptyMessage}
               isLoading={storeReport.isLoading}
               isError={storeReport.isError}
@@ -1311,7 +1351,7 @@ export default function ReportsPage() {
               onViewChange={handleViewChange}
               {...filterBar}
               tableKey={tableKey}
-              liveStatus={{ updatedAt: storeReport.updatedAt, isRefreshing: storeReport.isRefreshing, isLive: isLiveRange }}
+              liveStatus={{ updatedAt: storeReport.updatedAt, isRefreshing: storeReport.isRefreshing, isLive: isLiveRange, refreshMs: storeReportDef?.liveRefreshMs }}
             />
           )}
 
